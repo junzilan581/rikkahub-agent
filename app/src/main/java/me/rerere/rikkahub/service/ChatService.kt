@@ -784,7 +784,7 @@ class ChatService(
     fun isConversationPersisted(conversationId: Uuid): Boolean =
         sessions[conversationId] == null || conversationId in persistedConversationIds
 
-    suspend fun initializeConversation(conversationId: Uuid) {
+    suspend fun initializeConversation(conversationId: Uuid, assistantId: Uuid? = null) {
         getOrCreateSession(conversationId) // 确保 session 存在
         val conversation = conversationRepo.getConversationById(conversationId)
         if (conversation != null) {
@@ -797,7 +797,9 @@ class ChatService(
             if (getConversationFlow(conversationId).value.messageNodes.isNotEmpty()) return
             // 新建对话, 并添加预设消息
             val currentSettings = settingsStore.awaitLoaded()
-            val assistant = currentSettings.getCurrentAssistant()
+            val assistant = assistantId?.let { id ->
+                currentSettings.assistants.firstOrNull { it.id == id }
+            } ?: currentSettings.getCurrentAssistant()
             val newConversation = Conversation.ofId(
                 id = conversationId,
                 assistantId = assistant.id,
@@ -2263,6 +2265,11 @@ class ChatService(
     }
 
     // ---- 生成标题 ----
+
+    suspend fun generateTitle(conversationId: Uuid, force: Boolean = false) {
+        val conversation = conversationRepo.getConversationById(conversationId) ?: return
+        generateTitle(conversationId, conversation, force)
+    }
 
     suspend fun generateTitle(
         conversationId: Uuid,
