@@ -5,8 +5,8 @@ import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Forward02
 import me.rerere.hugeicons.stroke.Pin
 import me.rerere.hugeicons.stroke.PinOff
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.PencilEdit01
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -48,18 +48,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Context
+import androidx.paging.PagingData
 import androidx.paging.compose.LazyPagingItems
+import androidx.paging.insertSeparators
+import androidx.paging.map
 import androidx.paging.compose.itemKey
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.theme.extendColors
-import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import me.rerere.rikkahub.utils.mirrorForRtl
 import me.rerere.rikkahub.utils.toLocalString
-import me.rerere.rikkahub.ui.components.glass.GlassTarget
-import me.rerere.rikkahub.ui.components.glass.glassSurfaceFor
-import me.rerere.rikkahub.ui.components.glass.rememberGlassPolicy
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.uuid.Uuid
@@ -79,6 +79,55 @@ sealed class ConversationListItem {
     ) : ConversationListItem()
 }
 
+/** 会话在列表里归入哪一天：按创建时间排序时以创建日期分组，否则以更新日期分组 */
+fun Conversation.sortDate(sortOrder: ConversationSortOrder): LocalDate {
+    val instant = when (sortOrder) {
+        ConversationSortOrder.UPDATE_TIME -> updateAt
+        ConversationSortOrder.CREATE_TIME -> createAt
+    }
+    return instant.atZone(ZoneId.systemDefault()).toLocalDate()
+}
+
+/** 日期分组标题：今天、昨天，更早的显示日期（跨年时带年份） */
+fun Context.conversationDateLabel(date: LocalDate): String {
+    val today = LocalDate.now()
+    return when (date) {
+        today -> getString(R.string.chat_page_today)
+        today.minusDays(1) -> getString(R.string.chat_page_yesterday)
+        else -> date.toLocalString(date.year != today.year)
+    }
+}
+
+/** 给按「置顶优先、再按时间」排好序的会话插入置顶标题和日期分组标题 */
+fun PagingData<Conversation>.withConversationHeaders(
+    sortOrder: ConversationSortOrder,
+    dateLabel: (LocalDate) -> String,
+): PagingData<ConversationListItem> = map { ConversationListItem.Item(it) }
+    .insertSeparators<ConversationListItem.Item, ConversationListItem> { before, after ->
+        when {
+            after == null -> null
+            after.conversation.isPinned -> {
+                if (before == null) ConversationListItem.PinnedHeader else null
+            }
+
+            else -> {
+                val afterDate = after.conversation.sortDate(sortOrder)
+                val sameGroup = before != null &&
+                    !before.conversation.isPinned &&
+                    before.conversation.sortDate(sortOrder) == afterDate
+                if (sameGroup) {
+                    null
+                } else {
+                    ConversationListItem.DateHeader(
+                        date = afterDate,
+                        label = dateLabel(afterDate),
+                        sortOrder = sortOrder,
+                    )
+                }
+            }
+        }
+    }
+
 @Composable
 fun ColumnScope.ConversationList(
     current: Conversation,
@@ -89,7 +138,7 @@ fun ColumnScope.ConversationList(
     header: (@Composable () -> Unit)? = null,
     onClick: (Conversation) -> Unit = {},
     onDelete: (Conversation) -> Unit = {},
-    onRename: (Conversation) -> Unit = {},
+    onRegenerateTitle: (Conversation) -> Unit = {},
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
     onMoveToFolder: (Conversation) -> Unit = {}
@@ -130,7 +179,7 @@ fun ColumnScope.ConversationList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    shape = scaledCornerShape(8.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow
                 ) {
                     Text(
@@ -175,7 +224,7 @@ fun ColumnScope.ConversationList(
                         loading = item.conversation.id in conversationJobs,
                         onClick = onClick,
                         onDelete = onDelete,
-                        onRename = onRename,
+                        onRegenerateTitle = onRegenerateTitle,
                         onPin = onPin,
                         onMoveToAssistant = onMoveToAssistant,
                         onMoveToFolder = onMoveToFolder,
@@ -246,7 +295,7 @@ private fun ConversationItem(
     loading: Boolean,
     modifier: Modifier = Modifier,
     onDelete: (Conversation) -> Unit = {},
-    onRename: (Conversation) -> Unit = {},
+    onRegenerateTitle: (Conversation) -> Unit = {},
     onPin: (Conversation) -> Unit = {},
     onMoveToAssistant: (Conversation) -> Unit = {},
     onMoveToFolder: (Conversation) -> Unit = {},
@@ -262,20 +311,9 @@ private fun ConversationItem(
     var showDropdownMenu by remember {
         mutableStateOf(false)
     }
-    // 抽屉里的会话行属于 LIST_ITEM：只有 FULL 才上玻璃——这是在滚动列表里逐项着色，
-    // 一旦默认打开，长列表的每一行都要多画一层，所以它跟着最重的那一档走
-    val glassPolicy = rememberGlassPolicy()
-    val itemShape = RoundedCornerShape(50f)
     Box(
         modifier = modifier
-            .glassSurfaceFor(
-                target = GlassTarget.LIST_ITEM,
-                shape = itemShape,
-                policy = glassPolicy,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                edges = false,
-            )
-            .clip(itemShape)
+            .clip(RoundedCornerShape(50f))
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -296,31 +334,29 @@ private fun ConversationItem(
         ) {
             Text(
                 text = conversation.title.ifBlank { stringResource(id = R.string.chat_page_new_message) },
-                // weight вместо Spacer: иначе длинный заголовок занимает всю строку,
-                // и пин/точка загрузки получают 0dp и молча исчезают
-                modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(Modifier.weight(1f))
 
             // 置顶图标
             AnimatedVisibility(conversation.isPinned) {
                 Icon(
                     imageVector = HugeIcons.Pin,
-                    contentDescription = stringResource(R.string.accessibility_pinned),
+                    contentDescription = stringResource(R.string.conversation_list_pinned),
                     modifier = Modifier.size(12.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
             AnimatedVisibility(loading) {
-                val loadingDescription = stringResource(R.string.accessibility_loading)
+                val generatingLabel = stringResource(R.string.conversation_list_generating)
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(MaterialTheme.extendColors.green6)
                         .size(4.dp)
                         .semantics {
-                            contentDescription = loadingDescription
+                            contentDescription = generatingLabel
                         }
                 )
             }
@@ -348,14 +384,14 @@ private fun ConversationItem(
 
                 DropdownMenuItem(
                     text = {
-                        Text(stringResource(id = R.string.chat_page_rename_chat))
+                        Text(stringResource(id = R.string.chat_page_regenerate_title))
                     },
                     onClick = {
-                        onRename(conversation)
+                        onRegenerateTitle(conversation)
                         showDropdownMenu = false
                     },
                     leadingIcon = {
-                        Icon(HugeIcons.PencilEdit01, null)
+                        Icon(HugeIcons.Refresh01, null)
                     }
                 )
 

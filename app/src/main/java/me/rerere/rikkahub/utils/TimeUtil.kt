@@ -1,14 +1,12 @@
 package me.rerere.rikkahub.utils
 
+import android.text.format.DateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.DateTimeFormatterBuilder
 import java.time.format.FormatStyle
-import java.time.format.TextStyle
-import java.time.temporal.ChronoField
 import java.util.Locale
 
 fun Instant.toLocalDate(): String {
@@ -56,67 +54,17 @@ fun LocalDateTime.toMessageTimeString(): String {
     }
 }
 
+/**
+ * 日期显示：带年份时用系统的中等长度日期格式；不带年份时按当前语言习惯显示月日，
+ * 比如中文「12月2日」、美式英语「Dec 2」、德语「2. Dez.」。
+ */
 fun LocalDate.toLocalString(includeYear: Boolean): String {
     val locale = Locale.getDefault()
     val formatter = if (includeYear) {
         DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
     } else {
-        if (isMonthFirstLocale(locale)) {
-            // Month-day format (e.g., "Sep 20" for US English)
-            DateTimeFormatterBuilder()
-                .appendText(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT)
-                .appendLiteral(' ')
-                .appendValue(ChronoField.DAY_OF_MONTH)
-                .toFormatter(locale)
-        } else {
-            // Day-month format (e.g., "20 sep" for Swedish)
-            DateTimeFormatterBuilder()
-                .appendValue(ChronoField.DAY_OF_MONTH)
-                .appendLiteral(' ')
-                .appendText(ChronoField.MONTH_OF_YEAR, TextStyle.SHORT)
-                .toFormatter(locale)
-        }
+        // 月和日的先后、分隔符和后缀因语言而异，交给系统按骨架生成格式
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMd"), locale)
     }
-
     return formatter.format(this)
-}
-
-private fun isMonthFirstLocale(locale: Locale): Boolean {
-    val monthFirstCountries = setOf(
-        "US", // 美国
-        "PH", // 菲律宾
-        "CA", // 加拿大(虽然魁北克可能使用日-月格式)
-        "CN", // 中国
-        "TW", // 台湾 (9月20日)
-        "HK", // 香港
-        "MO", // 澳门
-    )
-    return monthFirstCountries.contains(locale.country)
-}
-
-/**
- * Phase 12 — relative-time formatter, used by the Workflows list / detail "Ran 2h ago"
- * subtitle. Uses string-resource ids so the caller can pass the localised forms in.
- *
- * Bands: <60s "just now", <60m "Xm ago", <24h "Xh ago", else "Xd ago".
- *
- * The caller passes the string-resource id args from the calling Composable (rather than
- * pulling them in here) so this stays free of Compose deps.
- */
-data class RelativeTimeStrings(
-    val justNow: String,
-    val secondsAgo: String,
-    val minutesAgo: String,
-    val hoursAgo: String,
-    val daysAgo: String,
-)
-
-fun formatRelativeAgo(thenMs: Long, nowMs: Long, strings: RelativeTimeStrings): String {
-    val deltaSec = ((nowMs - thenMs) / 1000L).coerceAtLeast(0)
-    return when {
-        deltaSec < 60 -> if (deltaSec < 5) strings.justNow else String.format(strings.secondsAgo, deltaSec)
-        deltaSec < 60 * 60 -> String.format(strings.minutesAgo, deltaSec / 60)
-        deltaSec < 24 * 60 * 60 -> String.format(strings.hoursAgo, deltaSec / 3600)
-        else -> String.format(strings.daysAgo, deltaSec / 86400)
-    }
 }

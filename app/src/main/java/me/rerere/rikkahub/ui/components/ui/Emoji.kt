@@ -29,9 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import me.rerere.rikkahub.ui.components.glass.GlassTarget
-import me.rerere.rikkahub.ui.components.glass.glassSurfaceFor
-import me.rerere.rikkahub.ui.components.glass.rememberPanelPolicy
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,7 +52,6 @@ import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import me.rerere.rikkahub.utils.Emoji
 import me.rerere.rikkahub.utils.EmojiData
 import org.koin.compose.koinInject
@@ -86,7 +82,7 @@ fun EmojiPicker(
                     .height(height.dp)
                     .background(
                         MaterialTheme.colorScheme.surface,
-                        scaledCornerShape(12.dp)
+                        RoundedCornerShape(12.dp)
                     )
                     .padding(8.dp)
             ) {
@@ -99,7 +95,7 @@ fun EmojiPicker(
                         leadingIcon = {
                             Icon(
                                 imageVector = HugeIcons.Search01,
-                                contentDescription = stringResource(R.string.accessibility_search)
+                                contentDescription = null
                             )
                         },
                         modifier = Modifier
@@ -135,7 +131,7 @@ fun EmojiPicker(
                                         lazyListState.animateScrollToItem(0)
                                     }
                                 }
-                                .clip(scaledCornerShape(20.dp)),
+                                .clip(RoundedCornerShape(20.dp)),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
@@ -249,7 +245,7 @@ private fun EmojiItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .clip(scaledCornerShape(8.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(
                 MaterialTheme.colorScheme.surfaceVariant.copy(
                     alpha = if (hasVariants) 0.5f else 0.3f
@@ -279,25 +275,14 @@ private fun EmojiModifierPicker(
             dismissOnClickOutside = true
         )
     ) {
-        // Это Popup — своё окно. Снапшот страницы сюда не достаёт, поэтому у поверхности
-        // только тинт + кромка + specular (PANEL с backdropAvailable = false), без преломления.
-        val panelPolicy = rememberPanelPolicy()
-        val glassOn = panelPolicy.isActiveFor(GlassTarget.PANEL)
-        val panelShape = scaledCornerShape(12.dp)
         Surface(
             modifier = Modifier
                 .wrapContentSize()
-                .padding(16.dp)
-                .glassSurfaceFor(
-                    target = GlassTarget.PANEL,
-                    shape = panelShape,
-                    policy = panelPolicy,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            shape = panelShape,
-            color = panelPolicy.containerColorFor(GlassTarget.PANEL, MaterialTheme.colorScheme.surface),
-            shadowElevation = if (glassOn) 0.dp else 8.dp,
-            tonalElevation = if (glassOn) 0.dp else 8.dp
+                .padding(16.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 8.dp,
+            tonalElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier.padding(16.dp)
@@ -316,7 +301,7 @@ private fun EmojiModifierPicker(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clickable { onEmojiSelected(variant) }
-                                .clip(scaledCornerShape(8.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
                             contentAlignment = Alignment.Center
                         ) {

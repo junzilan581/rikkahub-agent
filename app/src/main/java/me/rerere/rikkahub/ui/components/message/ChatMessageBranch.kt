@@ -24,7 +24,6 @@ import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.MessageNode
-import me.rerere.rikkahub.utils.mirrorForRtl
 
 @Composable
 fun ChatMessageBranchSelector(
@@ -42,7 +41,7 @@ fun ChatMessageBranchSelector(
 
             Icon(
                 imageVector = HugeIcons.ArrowLeft01,
-                contentDescription = stringResource(R.string.accessibility_previous_branch),
+                contentDescription = stringResource(R.string.chat_message_previous_branch),
                 modifier = Modifier
                     .clip(CircleShape)
                     .alpha(if (node.selectIndex == 0) 0.5f else 1f)
@@ -60,9 +59,7 @@ fun ChatMessageBranchSelector(
                         }
                     )
                     .padding(8.dp)
-                    .size(16.dp)
-                    // 上一分支/下一分支是方向语义，RTL 下箭头跟着阅读方向翻
-                    .mirrorForRtl(),
+                    .size(16.dp),
                 tint = actionColor
             )
 
@@ -74,7 +71,7 @@ fun ChatMessageBranchSelector(
 
             Icon(
                 imageVector = HugeIcons.ArrowRight01,
-                contentDescription = stringResource(R.string.accessibility_next_branch),
+                contentDescription = stringResource(R.string.chat_message_next_branch),
                 modifier = Modifier
                     .clip(CircleShape)
                     .alpha(if (node.selectIndex == node.messages.lastIndex) 0.5f else 1f)
@@ -92,8 +89,7 @@ fun ChatMessageBranchSelector(
                         }
                     )
                     .padding(8.dp)
-                    .size(16.dp)
-                    .mirrorForRtl(),
+                    .size(16.dp),
                 tint = actionColor
             )
         }

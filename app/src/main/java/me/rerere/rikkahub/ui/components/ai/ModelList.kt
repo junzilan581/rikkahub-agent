@@ -30,11 +30,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +83,6 @@ import me.rerere.hugeicons.stroke.Text
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.datastore.DEFAULT_AUTO_MODEL_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
@@ -86,28 +90,14 @@ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.modifier.rememberAppearanceHaptics
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceString
 import me.rerere.rikkahub.ui.theme.extendColors
-import me.rerere.rikkahub.utils.mirrorForRtl
 import me.rerere.rikkahub.utils.toDp
 import me.rerere.ui.icons.HeartIcon
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.uuid.Uuid
-
-// The image-generation picker should surface any model that can OUTPUT images, not only ones
-// explicitly typed IMAGE: a model added before its type was known, or one the user tagged with an
-// image output modality by hand, still belongs there. Chat/embedding pickers stay an exact match.
-internal fun Model.matchesPickerType(pickerType: ModelType): Boolean =
-    type == pickerType ||
-        (pickerType == ModelType.IMAGE && Modality.IMAGE in outputModalities)
-
-/** 内置 Auto（RikkaHub 免费兜底）挂在哪个提供商上。 */
-internal val ProviderSetting.holdsAutoModel: Boolean
-    get() = models.fastAny { it.id == DEFAULT_AUTO_MODEL_ID }
 
 class ModelListState internal constructor(
     modelId: Uuid?,
@@ -130,12 +120,9 @@ class ModelListState internal constructor(
         get() = modelId?.let { providers.findModelById(it) }
 
     val filteredProviders: List<ProviderSetting>
-        get() = providers
-            .fastFilter { provider ->
-                provider.enabled && provider.models.fastAny { model -> model.matchesPickerType(type) }
-            }
-            // 内置 Auto 是兜底项，排在自己配置的提供商后面：列表从上往下就是「我的模型 → 默认」
-            .sortedBy { provider -> if (provider.holdsAutoModel) 1 else 0 }
+        get() = providers.fastFilter { provider ->
+            provider.enabled && provider.models.fastAny { model -> model.type == type }
+        }
 
     fun open() {
         visible = true
@@ -248,7 +235,7 @@ internal fun ModelSelectorButton(
                 ) {
                     Icon(
                         imageVector = HugeIcons.Cancel01,
-                        contentDescription = stringResource(R.string.accessibility_clear_model_selection)
+                        contentDescription = stringResource(R.string.clear)
                     )
                 }
             }
@@ -314,7 +301,7 @@ internal fun ModelField(
             if (onClear != null && model != null) {
                 Icon(
                     imageVector = HugeIcons.Cancel01,
-                    contentDescription = "Clear",
+                    contentDescription = stringResource(R.string.clear),
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable(onClick = onClear),
@@ -336,15 +323,24 @@ fun ModelListSheet(
 ) {
     if (!state.visible) return
 
+    val coroutineScope = rememberCoroutineScope()
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+
     fun dismiss() {
-        state.close()
+        coroutineScope.launch {
+            sheetState.hide()
+            state.close()
+        }
     }
 
-    GlassModalBottomSheet(
+    ModalBottomSheet(
         onDismissRequest = {
             state.close()
         },
-        useOverlayHost = true,
+        sheetState = sheetState,
     ) {
         Column(
             modifier = Modifier
@@ -387,7 +383,7 @@ private fun ColumnScope.ModelList(
     var draggingFavoriteOrder by remember { mutableStateOf<List<Uuid>?>(null) }
     val favoriteModels = (draggingFavoriteOrder ?: settings.value.favoriteModels).mapNotNull { modelId ->
         val model = settings.value.providers.findModelById(modelId) ?: return@mapNotNull null
-        if (!model.matchesPickerType(modelType)) return@mapNotNull null
+        if (model.type != modelType) return@mapNotNull null
         val provider = model.findProvider(providers = settings.value.providers, checkOverwrite = false) ?: return@mapNotNull null
         model to provider
     }
@@ -410,7 +406,7 @@ private fun ColumnScope.ModelList(
 
     val typeFilteredModelsByProvider = remember(providers, modelType) {
         providers.associate { provider ->
-            provider.id to provider.models.fastFilter { it.matchesPickerType(modelType) }
+            provider.id to provider.models.fastFilter { it.type == modelType }
         }
     }
 
@@ -483,7 +479,7 @@ private fun ColumnScope.ModelList(
             draggingFavoriteOrder = ids
         }
     }
-    val haptic = rememberAppearanceHaptics()
+    val haptic = LocalHapticFeedback.current
 
     val providerPositions = remember(providers, favoriteModels, visibleModelsByProvider) {
         var currentIndex = 0
@@ -595,7 +591,7 @@ private fun ColumnScope.ModelList(
                             ) {
                                 Icon(
                                     HeartIcon,
-                                    contentDescription = stringResource(R.string.chat_message_remove_favorite),
+                                    contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
@@ -607,10 +603,10 @@ private fun ColumnScope.ModelList(
                                 contentDescription = null,
                                 modifier = Modifier.longPressDraggableHandle(
                                     onDragStarted = {
-                                        haptic.gesture()
+                                        haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                     },
                                     onDragStopped = {
-                                        haptic.press()
+                                        haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
                                         val order = draggingFavoriteOrder ?: return@longPressDraggableHandle
                                         coroutineScope.launch {
                                             settingsStore.update { it.copy(favoriteModels = order) }
@@ -643,10 +639,7 @@ private fun ColumnScope.ModelList(
                     Icon(
                         imageVector = if (collapsed) HugeIcons.ArrowRight01 else HugeIcons.ArrowDown01,
                         contentDescription = null,
-                        modifier = Modifier
-                            .size(16.dp)
-                            // 收起/展开的三角：RTL 下收起时指向阅读方向
-                            .mirrorForRtl(),
+                        modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.primary,
                     )
 
@@ -702,14 +695,14 @@ private fun ColumnScope.ModelList(
                             if (favorite) {
                                 Icon(
                                     HeartIcon,
-                                    contentDescription = stringResource(R.string.chat_message_remove_favorite),
+                                    contentDescription = null,
                                     modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             } else {
                                 Icon(
                                     imageVector = HugeIcons.Favourite,
-                                    contentDescription = stringResource(R.string.chat_message_add_favorite),
+                                    contentDescription = null,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -724,7 +717,6 @@ private fun ColumnScope.ModelList(
     val providerBadgeListState = rememberLazyListState()
     LaunchedEffect(lazyListState) {
         // 当LazyColumn滚动时，LazyRow也跟随滚动
-        @OptIn(kotlinx.coroutines.FlowPreview::class)
         snapshotFlow { lazyListState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .debounce(100) // 防抖处理
@@ -751,7 +743,7 @@ private fun ColumnScope.ModelList(
             contentPadding = PaddingValues(horizontal = 8.dp),
             state = providerBadgeListState
         ) {
-            items(providers, key = { it.id }) { provider ->
+            items(providers) { provider ->
                 AssistChip(
                     onClick = {
                         val position = providerPositions[provider.id] ?: 0
@@ -784,8 +776,6 @@ private fun ModelItem(
 ) {
     val navController = LocalNavController.current
     val interactionSource = remember { MutableInteractionSource() }
-    // 长按跳提供商详情：这是有后果的动作，LIGHT 档也要有手感
-    val haptics = rememberAppearanceHaptics()
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(
@@ -806,7 +796,6 @@ private fun ModelItem(
                     .combinedClickable(
                         enabled = true,
                         onLongClick = {
-                            haptics.gesture()
                             onDismiss()
                             navController.navigate(
                                 Screen.SettingProviderDetail(
@@ -850,12 +839,6 @@ private fun ModelItem(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         ModelTypeTag(model = model)
-
-                        if (model.id == DEFAULT_AUTO_MODEL_ID) {
-                            Tag(type = TagType.DEFAULT) {
-                                Text(stringResource(R.string.model_list_default_badge))
-                            }
-                        }
 
                         ModelModalityTag(model = model)
 
@@ -906,10 +889,7 @@ fun ModelModalityTag(model: Model) {
         Icon(
             imageVector = HugeIcons.ArrowRight01,
             contentDescription = null,
-            modifier = Modifier
-                .size(LocalTextStyle.current.lineHeight.toDp())
-                // 输入能力 → 输出能力，RTL 下这个流向也是从右往左
-                .mirrorForRtl(),
+            modifier = Modifier.size(LocalTextStyle.current.lineHeight.toDp())
         )
         model.outputModalities.fastForEach { modality ->
             Icon(

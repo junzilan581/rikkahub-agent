@@ -27,19 +27,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.adaptive.navigation.BackNavigationBehavior
+import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
+import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -64,9 +66,6 @@ import me.rerere.ui.toast.rememberToasterState
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.OnboardingStore
-import me.rerere.rikkahub.data.datastore.DEFAULT_CODEX_PROVIDER_ID
-import me.rerere.rikkahub.data.datastore.DEFAULT_GEMINI_OAUTH_PROVIDER_ID
 import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
@@ -75,18 +74,17 @@ import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.ui.TTSController
-import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalASRState
+import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
-import me.rerere.rikkahub.ui.design.OverlayHost
 import me.rerere.rikkahub.ui.hooks.readBooleanPreference
 import me.rerere.rikkahub.ui.hooks.readStringPreference
-import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
+import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
 import me.rerere.rikkahub.ui.pages.assistant.AssistantPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantBasicPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailPage
@@ -99,16 +97,15 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
-import me.rerere.rikkahub.ui.pages.developer.DeveloperPage
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
 import me.rerere.rikkahub.ui.pages.extensions.skills.SkillDetailPage
 import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
 import me.rerere.rikkahub.ui.pages.extensions.skills.SkillsPage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceFileEditorPage
-import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.workspace.WorkspaceStorageArea
@@ -118,12 +115,12 @@ import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
-import me.rerere.rikkahub.ui.pages.onboarding.OnboardingScreen
 import me.rerere.rikkahub.ui.pages.search.SearchPage
+import me.rerere.rikkahub.ui.pages.home.HomeDetailPlaceholder
+import me.rerere.rikkahub.ui.pages.home.HomePage
+import me.rerere.rikkahub.ui.pages.home.homePaneDirective
+import me.rerere.rikkahub.ui.pages.home.ProfilePage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
-import me.rerere.rikkahub.ui.pages.setting.SettingAccessibilityPage
-import me.rerere.rikkahub.ui.pages.setting.SettingNotificationsPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPermissionsPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
@@ -134,7 +131,6 @@ import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingDonatePage
 import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
-import me.rerere.rikkahub.ui.pages.setting.SettingMediaPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
@@ -142,12 +138,9 @@ import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
+import me.rerere.rikkahub.ui.pages.setting.SettingMediaPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMediaProviderDetailPage
-import me.rerere.rikkahub.ui.pages.setting.SettingsSearchPage
-import me.rerere.rikkahub.ui.pages.setting.SettingTTSPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
-import me.rerere.rikkahub.ui.pages.setting.SettingSubAgentsPage
-import me.rerere.rikkahub.ui.pages.setting.SettingTelegramPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
@@ -157,7 +150,6 @@ import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.openUsageAccessSettings
-import me.rerere.rikkahub.utils.resolveInitialChatStack
 import okhttp3.OkHttpClient
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
@@ -176,11 +168,6 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
     }
 
 class RouteActivity : ComponentActivity() {
-    companion object {
-        const val EXTRA_OPEN_CODEX_SETTINGS = "open_codex_settings"
-        const val EXTRA_OPEN_GEMINI_SETTINGS = "open_gemini_settings"
-    }
-
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private val mediaCreationRepository by inject<MediaCreationRepository>()
@@ -217,15 +204,16 @@ class RouteActivity : ComponentActivity() {
         }
         setContent {
             RikkahubTheme {
-                @OptIn(coil3.annotation.ExperimentalCoilApi::class)
                 setSingletonImageLoaderFactory { context ->
                     ImageLoader.Builder(context)
                         .crossfade(true)
                         .components {
-                            add(OkHttpNetworkFetcherFactory(
-                                callFactory = { okHttpClient },
-                                cacheStrategy = { CacheControlCacheStrategy() },
-                            ))
+                            add(
+                                OkHttpNetworkFetcherFactory(
+                                    callFactory = { okHttpClient },
+                                    cacheStrategy = { CacheControlCacheStrategy() },
+                                )
+                            )
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                                 add(AnimatedImageDecoder.Factory())
                             } else {
@@ -254,19 +242,9 @@ class RouteActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent) {
         val backStack = navStack ?: run {
-            // Compose hasn't created the nav back stack yet; process once it's ready.
+            // Compose 尚未创建导航栈，待就绪后处理。
             pendingIntents.addLast(intent)
             return
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_CODEX_SETTINGS, false)) {
-            val destination = Screen.SettingProviderDetail(DEFAULT_CODEX_PROVIDER_ID.toString())
-            if (backStack.lastOrNull() != destination) backStack.add(destination)
-            intent.removeExtra(EXTRA_OPEN_CODEX_SETTINGS)
-        }
-        if (intent.getBooleanExtra(EXTRA_OPEN_GEMINI_SETTINGS, false)) {
-            val destination = Screen.SettingProviderDetail(DEFAULT_GEMINI_OAUTH_PROVIDER_ID.toString())
-            if (backStack.lastOrNull() != destination) backStack.add(destination)
-            intent.removeExtra(EXTRA_OPEN_GEMINI_SETTINGS)
         }
         val destination = when (intent.action) {
             ACTION_TRANSLATE -> Screen.Translator
@@ -282,7 +260,17 @@ class RouteActivity : ComponentActivity() {
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
             )
             else -> mediaCreationDestination(intent)
-                ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
+                ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { conversationId ->
+                    val chat = Screen.Chat(conversationId)
+                    val navigator = Navigator(backStack)
+                    // IM 模式下聊天页要紧挨着栈底的 Home，宽屏才能并排显示
+                    if (navigator.isImMode) {
+                        if (navigator.currentChat?.id != conversationId) navigator.navigateToChat(chat)
+                        null
+                    } else {
+                        chat
+                    }
+                }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
             backStack.add(destination)
@@ -316,45 +304,41 @@ class RouteActivity : ComponentActivity() {
                 when (event) {
                     is AppEvent.Speak -> tts.speak(event.text)
                     is AppEvent.OpenUsageAccessSettings -> this@RouteActivity.openUsageAccessSettings()
-                    is AppEvent.ChatGenerationUpdate -> Unit // 本 fork 使用自有的前台服务通知，不经事件总线消费
-                    is AppEvent.ChatGenerationEnded -> Unit // 本 fork 使用自有的前台服务通知，不经事件总线消费
+                    is AppEvent.ChatGenerationUpdate -> Unit // 由 ChatNotificationManager 消费
+                    is AppEvent.ChatGenerationEnded -> Unit // 由 ChatNotificationManager 消费
                 }
             }
         }
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()
 
-        // Resolve once per composition (not on every recomposition) so a later mutation of the
-        // Intent's extras can't flip which rememberNavBackStack() branch below gets called.
-        val deepLinkConversationId = remember { intent?.getStringExtra("conversationId") }
-        val initialChatIds = remember {
-            resolveInitialChatStack(
-                deepLinkConversationId = deepLinkConversationId,
-                createNewOnStart = readBooleanPreference("create_new_conversation_on_start", true),
-                lastConversationId = readStringPreference("lastConversationId", null),
-                newId = { Uuid.random().toString() },
+        // IM 模式开关放在 SharedPreferences 里：启动时 Settings 可能还没读完，栈底要同步决定
+        val startScreen = if (readBooleanPreference(IM_MODE_PREFERENCE, false)) {
+            Screen.Home
+        } else {
+            Screen.Chat(
+                id = if (readBooleanPreference("create_new_conversation_on_start", true)) {
+                    Uuid.random().toString()
+                } else {
+                    readStringPreference(
+                        "lastConversationId",
+                        Uuid.random().toString()
+                    ) ?: Uuid.random().toString()
+                }
             )
         }
 
-        val backStack = if (initialChatIds.size > 1) {
-            rememberNavBackStack(Screen.Chat(initialChatIds[0]), Screen.Chat(initialChatIds[1]))
-        } else {
-            rememberNavBackStack(Screen.Chat(initialChatIds[0]))
-        }
+        val backStack = rememberNavBackStack(startScreen)
+        val imMode by remember(backStack) { derivedStateOf { backStack.firstOrNull() == Screen.Home } }
+        // IM 模式宽屏时首页和聊天页并排；返回键先关掉右侧的会话，和手机上从聊天页返回首页一致
+        val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
+            backNavigationBehavior = BackNavigationBehavior.PopLatest,
+            directive = homePaneDirective(),
+        )
         SideEffect {
             navStack = backStack
             while (pendingIntents.isNotEmpty()) {
                 handleIntent(pendingIntents.removeFirst())
             }
-        }
-
-        // Мастер первого запуска. Показывается, только если флаг не проставлен (или сценарий
-        // обновился), и рисуется поверх дерева — сам NavDisplay не тронут.
-        val onboardingStore = koinInject<OnboardingStore>()
-        val onboarding by onboardingStore.state.collectAsStateWithLifecycle()
-        var onboardingHidden by remember { mutableStateOf(false) }
-        // Вернулись из настроек провайдеров — мастер снова на экране, шаг сохранён в сторе
-        LaunchedEffect(backStack.size) {
-            if (backStack.size <= initialChatIds.size) onboardingHidden = false
         }
 
         SharedTransitionLayout {
@@ -367,10 +351,6 @@ class RouteActivity : ComponentActivity() {
                 LocalASRState provides asr,
             ) {
                 TTSController()
-                // Портал оверлеев обязан стоять ВНУТРИ CompositionLocalProvider:
-                // содержимое слота компонуется в области хоста и не наследует
-                // провайдеры, объявленные ниже по дереву (LocalToaster и прочие).
-                OverlayHost {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -384,6 +364,7 @@ class RouteActivity : ComponentActivity() {
                             rememberViewModelStoreNavEntryDecorator(),
                         ),
                         modifier = Modifier.fillMaxSize(),
+                        sceneStrategies = listOf(listDetailStrategy),
                         // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
                         onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
                         transitionSpec = {
@@ -403,15 +384,34 @@ class RouteActivity : ComponentActivity() {
                         },
                         entryProvider = entryProvider {
                             entry<Screen.Chat>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                                        + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                // 经典模式下聊天页是栈底，切换会话用淡入淡出；
+                                // IM 模式下它是从 Home 推进来的二级页面，宽屏时作为 Home 右侧的详情栏
+                                metadata = if (imMode) {
+                                    ListDetailSceneStrategy.detailPane()
+                                } else {
+                                    NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                        NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                }
                             ) { key ->
                                 ChatPage(
                                     id = Uuid.parse(key.id),
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) }
+                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
+                                    assistantId = key.assistantId?.let { Uuid.parse(it) },
                                 )
+                            }
+
+                            entry<Screen.Home>(
+                                metadata = ListDetailSceneStrategy.listPane(
+                                    detailPlaceholder = { HomeDetailPlaceholder() },
+                                ),
+                            ) {
+                                HomePage()
+                            }
+
+                            entry<Screen.Profile> {
+                                ProfilePage()
                             }
 
                             entry<Screen.ShareHandler> { key ->
@@ -475,10 +475,6 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Setting> {
                                 SettingPage()
-                            }
-
-                            entry<Screen.SettingsSearch> {
-                                SettingsSearchPage()
                             }
 
                             entry<Screen.Backup> {
@@ -555,9 +551,6 @@ class RouteActivity : ComponentActivity() {
                                 SettingSearchPage()
                             }
 
-                            entry<Screen.SettingTTS> {
-                                SettingTTSPage()
-                            }
                             entry<Screen.SettingSearchDetail> { key ->
                                 val id = Uuid.parse(key.serviceId)
                                 SettingSearchDetailPage(id)
@@ -580,16 +573,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.SettingMcpDetail> { key ->
-
-
                                 SettingMcpDetailPage(id = Uuid.parse(key.serverId))
-
-
-                            }
-
-
-                            entry<Screen.SettingSubAgents> {
-                                SettingSubAgentsPage()
                             }
 
                             entry<Screen.SettingDonate> {
@@ -606,62 +590,6 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingWeb> {
                                 SettingWebPage()
-                            }
-
-                            entry<Screen.SettingTelegram> {
-                                SettingTelegramPage()
-                            }
-
-                            entry<Screen.SettingWorkflows> {
-                                me.rerere.rikkahub.workflow.ui.WorkflowsScreen()
-                            }
-
-                            entry<Screen.WorkflowDetail> { key ->
-                                me.rerere.rikkahub.workflow.ui.WorkflowDetailScreen(workflowId = key.id)
-                            }
-
-                            entry<Screen.SettingScheduledJobs> {
-                                me.rerere.rikkahub.ui.pages.setting.scheduledjobs.ScheduledJobsScreen()
-                            }
-
-                            entry<Screen.SettingBrowser> {
-                                me.rerere.rikkahub.ui.pages.setting.browser.SettingBrowserPage()
-                            }
-
-                            entry<Screen.SettingTermux> {
-                                me.rerere.rikkahub.ui.pages.setting.termux.SettingTermuxPage()
-                            }
-
-                            entry<Screen.SettingShizuku> {
-                                me.rerere.rikkahub.ui.pages.setting.shizuku.SettingShizukuPage()
-                            }
-
-                            entry<Screen.ScheduledJobDetail> { key ->
-                                me.rerere.rikkahub.ui.pages.setting.scheduledjobs.ScheduledJobDetailScreen(jobId = key.id)
-                            }
-
-                            entry<Screen.SettingDoctor> {
-                                me.rerere.rikkahub.ui.pages.setting.doctor.DoctorScreen()
-                            }
-
-                            entry<Screen.SettingToolApprovals> {
-                                me.rerere.rikkahub.ui.pages.setting.SettingToolApprovalsPage()
-                            }
-
-                            entry<Screen.SettingAccessibility> {
-                                SettingAccessibilityPage()
-                            }
-
-                            entry<Screen.SettingNotifications> {
-                                SettingNotificationsPage()
-                            }
-
-                            entry<Screen.SettingPermissions> {
-                                SettingPermissionsPage()
-                            }
-
-                            entry<Screen.Developer> {
-                                DeveloperPage()
                             }
 
                             entry<Screen.Debug> {
@@ -723,28 +651,8 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Stats> {
                                 StatsPage()
                             }
-
                         }
                     )
-                    // Мастер «Помощник Рикка»: слоем поверх дерева, чтобы не трогать NavDisplay.
-                    // Пропуск/финиш пишут флаг в OnboardingStore, и слой гаснет сам.
-                    AnimatedVisibility(
-                        visible = onboarding?.shouldAutoShow == true && !onboardingHidden,
-                        modifier = Modifier.fillMaxSize(),
-                        enter = fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
-                        exit = fadeOut(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
-                    ) {
-                        OnboardingScreen(
-                            onOpenProviders = {
-                                // Уходим в чужие настройки провайдеров; на возврате LaunchedEffect
-                                // выше снимет флаг скрытия, и мастер продолжится с того же шага
-                                onboardingHidden = true
-                                if (backStack.lastOrNull() != Screen.SettingProvider) {
-                                    backStack.add(Screen.SettingProvider)
-                                }
-                            },
-                        )
-                    }
                     if (BuildConfig.DEBUG) {
                         Text(
                             text = "[开发模式]",
@@ -792,19 +700,30 @@ class RouteActivity : ComponentActivity() {
                         modifier = Modifier.align(Alignment.TopCenter),
                     )
                 }
-                }
             }
         }
     }
 }
 
+const val IM_MODE_PREFERENCE = "im_mode"
+
 sealed interface Screen : NavKey {
+    /** IM 模式的首页（会话 / 助手 tab），只在 IM 模式下作为栈底出现 */
+    @Serializable
+    data object Home : Screen
+
+    /** IM 模式下的个人页：资料、更新/备份提醒和原来抽屉里的各个入口 */
+    @Serializable
+    data object Profile : Screen
+
     @Serializable
     data class Chat(
         val id: String,
         val text: String? = null,
         val files: List<String> = emptyList(),
-        val nodeId: String? = null
+        val nodeId: String? = null,
+        // 会话还不存在时用哪个助手新建；为空则用当前助手，会话已存在时忽略
+        val assistantId: String? = null,
     ) : Screen
 
     @Serializable
@@ -852,9 +771,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Setting : Screen
-
-    @Serializable
-    data object SettingsSearch : Screen
 
     @Serializable
     data object Backup : Screen
@@ -908,9 +824,6 @@ sealed interface Screen : NavKey {
     data object SettingSearch : Screen
 
     @Serializable
-    data object SettingTTS : Screen
-
-    @Serializable
     data class SettingSearchDetail(val serviceId: String) : Screen
 
     @Serializable
@@ -929,9 +842,6 @@ sealed interface Screen : NavKey {
     data class SettingMcpDetail(val serverId: String) : Screen
 
     @Serializable
-    data object SettingSubAgents : Screen
-
-    @Serializable
     data object SettingDonate : Screen
 
     @Serializable
@@ -942,48 +852,6 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingWeb : Screen
-
-    @Serializable
-    data object SettingTelegram : Screen
-
-    @Serializable
-    data object SettingWorkflows : Screen
-
-    @Serializable
-    data class WorkflowDetail(val id: String) : Screen
-
-    @Serializable
-    data object SettingScheduledJobs : Screen
-
-    @Serializable
-    data object SettingBrowser : Screen
-
-    @Serializable
-    data object SettingTermux : Screen
-
-    @Serializable
-    data object SettingShizuku : Screen
-
-    @Serializable
-    data class ScheduledJobDetail(val id: String) : Screen
-
-    @Serializable
-    data object SettingDoctor : Screen
-
-    @Serializable
-    data object SettingToolApprovals : Screen
-
-    @Serializable
-    data object SettingAccessibility : Screen
-
-    @Serializable
-    data object SettingNotifications : Screen
-
-    @Serializable
-    data object SettingPermissions : Screen
-
-    @Serializable
-    data object Developer : Screen
 
     @Serializable
     data object Debug : Screen
@@ -1027,5 +895,4 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Stats : Screen
-
 }

@@ -38,7 +38,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
-import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.rikkahub.R
@@ -123,7 +122,7 @@ fun ErrorCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = scaledCornerShape(12.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         shadowElevation = 4.dp,
     ) {
@@ -148,7 +147,7 @@ fun ErrorCard(
                     )
                 }
                 Text(
-                    text = error.error.message ?: stringResource(R.string.error_unknown),
+                    text = error.error.message ?: "Unknown error",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
                     overflow = TextOverflow.Ellipsis,
@@ -179,14 +178,12 @@ fun ErrorCard(
                     )
                 }
             }
-            // stringResource нельзя вызывать из onClick-лямбды
-            val unknownError = stringResource(R.string.error_unknown)
             IconButton(
                 onClick = {
                     scope.launch {
                         clipboard.setClipEntry(
                             ClipEntry(
-                                clipData = ClipData.newPlainText("Error", error.error.message ?: unknownError)
+                                clipData = ClipData.newPlainText("Error", error.error.message ?: "Unknown error")
                             )
                         )
                     }
@@ -195,7 +192,7 @@ fun ErrorCard(
             ) {
                 Icon(
                     imageVector = HugeIcons.Copy01,
-                    contentDescription = stringResource(R.string.accessibility_copy_error_message),
+                    contentDescription = stringResource(R.string.error_card_copy_message),
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.size(18.dp),
                 )

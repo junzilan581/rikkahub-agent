@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -48,10 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import me.rerere.rikkahub.ui.components.glass.GlassTarget
-import me.rerere.rikkahub.ui.components.glass.glassSurfaceFor
-import me.rerere.rikkahub.ui.components.glass.rememberPanelPolicy
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
@@ -62,13 +60,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,11 +78,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import me.rerere.ui.toast.ToastType
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -101,7 +98,6 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Connect
 import me.rerere.hugeicons.stroke.Delete01
@@ -113,11 +109,7 @@ import me.rerere.hugeicons.stroke.Share01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.account.preserveCredential
-import me.rerere.rikkahub.data.datastore.DEFAULT_AUTO_MODEL_ID
-import me.rerere.rikkahub.data.datastore.OnboardingStore
-import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
@@ -139,7 +131,6 @@ import me.rerere.rikkahub.ui.components.ui.SiliconFlowPowerByIcon
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
-import me.rerere.rikkahub.ui.theme.LocalListItemStyle
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.components.ui.rememberShareSheetState
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -147,15 +138,9 @@ import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.hooks.useEditState
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomBodies
 import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
-import me.rerere.rikkahub.ui.pages.onboarding.OnboardingStep
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
-import me.rerere.rikkahub.ui.pages.setting.components.CodexProviderConfigure
-import me.rerere.rikkahub.ui.pages.setting.components.GeminiProviderConfigure
-import me.rerere.rikkahub.ui.pages.setting.components.GrokProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderQuotaQuery
-import me.rerere.rikkahub.ui.pages.setting.components.trimmedForSave
-import me.rerere.rikkahub.ui.pages.setting.components.isReadyToEnable
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
@@ -200,22 +185,6 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
     val toaster = LocalToaster.current
     val context = LocalContext.current
 
-    // Мастер первого запуска мог увести человека сюда со своего шага «Провайдеры». Пока он не
-    // пройден, отсюда должен быть явный выход «Готово, дальше»; в обычном визите в настройки
-    // мастера нет, и кнопки нет тоже — ничего не добавляем тем, кому она не нужна.
-    val onboardingStore = koinInject<OnboardingStore>()
-    val onboarding by onboardingStore.state.collectAsStateWithLifecycle()
-    val onWizardContinue: (() -> Unit)? = if (onboarding?.shouldAutoShow == true) {
-        {
-            // Следующий шаг мастера — «Проверка». Возвращаемся на чат: мастер висит слоем поверх
-            // дерева и появится сам, уже на нужном шаге.
-            onboardingStore.updateStep(OnboardingStep.Check.index)
-            navController.clearAndNavigate(Screen.Chat(Uuid.random().toString()))
-        }
-    } else {
-        null
-    }
-
     val onEdit = { newProvider: ProviderSetting ->
         vm.updateSettings { latest ->
             latest.copy(
@@ -255,11 +224,7 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                 },
                 actions = {
                     // 账号型提供商离开账号就没法用，不提供分享
-                    if (
-                        provider !is ProviderSetting.Account &&
-                        provider !is ProviderSetting.Codex &&
-                        provider !is ProviderSetting.GeminiOAuth
-                    ) {
+                    if (provider !is ProviderSetting.Account) {
                         val shareSheetState = rememberShareSheetState()
                         ShareSheet(shareSheetState)
                         IconButton(
@@ -297,74 +262,23 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                     ProviderDetailTab.CONFIG -> {
                         SettingProviderConfigPage(
                             provider = provider,
-                            onEdit = { updated ->
-                                // Ключ ввели и сохранили — держать провайдера выключенным странно:
-                                // включаем сами. Но только если он и до входа в экран был выключен:
-                                // иначе «выключил тумблер и сохранил» включалось бы обратно.
-                                val enabledNow =
-                                    !provider.enabled && !updated.enabled && updated.isReadyToEnable()
-                                onEdit(if (enabledNow) updated.copyProvider(enabled = true) else updated)
+                            onEdit = {
+                                onEdit(it)
                                 toaster.show(
-                                    context.getString(
-                                        if (enabledNow) R.string.setting_provider_page_enabled_toast
-                                        else R.string.setting_provider_page_save_success
-                                    ),
+                                    context.getString(R.string.setting_provider_page_save_success),
                                     type = ToastType.Success
                                 )
                             },
                             onDelete = {
                                 onDelete()
-                            },
-                            onWizardContinue = onWizardContinue,
+                            }
                         )
                     }
 
                     ProviderDetailTab.MODELS -> {
                         SettingProviderModelPage(
                             provider = provider,
-                            // Правки списка моделей — функцией от последнего состояния в сторе, а
-                            // не снимком провайдера: пока настройки летят на диск, следующий тап
-                            // приходил со снимком на шаг раньше и предыдущая модель пропадала.
-                            onEditModels = { transform ->
-                                vm.updateSettings { latest ->
-                                    latest.copy(
-                                        providers = latest.providers.map { stored ->
-                                            if (stored.id != provider.id) {
-                                                stored
-                                            } else {
-                                                transform(stored).preserveCredential(stored)
-                                            }
-                                        }
-                                    )
-                                }
-                            },
-                            onModelAdded = { model ->
-                                // Первая своя модель сразу становится моделью чата: раньше после
-                                // добавления человек уходил в «Модели» и выбирал её руками.
-                                // Уже сделанный выбор не трогаем, выключенного провайдера тоже:
-                                // нормализация настроек такой выбор всё равно не примет.
-                                val selected = settings.findModelById(settings.chatModelId)
-                                val nothingChosen =
-                                    selected == null || selected.id == DEFAULT_AUTO_MODEL_ID
-                                val selectForChat = nothingChosen &&
-                                    provider.enabled &&
-                                    model.type == ModelType.CHAT
-                                if (selectForChat) {
-                                    vm.updateSettings { latest ->
-                                        latest.copy(chatModelId = model.id)
-                                    }
-                                }
-                                toaster.show(
-                                    context.getString(
-                                        if (selectForChat) {
-                                            R.string.setting_provider_page_model_added_and_selected
-                                        } else {
-                                            R.string.setting_provider_page_save_success
-                                        }
-                                    ),
-                                    type = ToastType.Success
-                                )
-                            }
+                            onEdit = onEdit
                         )
                     }
 
@@ -384,30 +298,8 @@ fun SettingProviderDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
 private fun SettingProviderConfigPage(
     provider: ProviderSetting,
     onEdit: (ProviderSetting) -> Unit,
-    onDelete: () -> Unit,
-    onWizardContinue: (() -> Unit)? = null,
+    onDelete: () -> Unit
 ) {
-    if (provider is ProviderSetting.Codex) {
-        CodexProviderConfigure(
-            provider = provider,
-            onEdit = onEdit,
-        )
-        return
-    }
-    if (provider is ProviderSetting.Grok) {
-        GrokProviderConfigure(
-            provider = provider,
-            onEdit = onEdit,
-        )
-        return
-    }
-    if (provider is ProviderSetting.GeminiOAuth) {
-        GeminiProviderConfigure(
-            provider = provider,
-            onEdit = onEdit,
-        )
-        return
-    }
     var internalProvider by remember(provider) { mutableStateOf(provider) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showTestDialog by remember { mutableStateOf(false) }
@@ -431,19 +323,6 @@ private fun SettingProviderConfigPage(
                 .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 128.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Мастер ждёт: сначала короткий выход, потом собственно форма
-            if (onWizardContinue != null) {
-                WizardContinueCard(
-                    onClick = {
-                        // Сохраняем то, что уже набрано, и только потом уходим: иначе введённый
-                        // ключ потеряется вместе с экраном
-                        val providerToSave: ProviderSetting = internalProvider
-                        onEdit(providerToSave.trimmedForSave())
-                        onWizardContinue()
-                    }
-                )
-            }
-
             ProviderConfigure(
                 provider = internalProvider,
                 onEdit = {
@@ -504,7 +383,7 @@ private fun SettingProviderConfigPage(
                 Button(
                     onClick = {
                         val providerToSave: ProviderSetting = internalProvider
-                        onEdit(providerToSave.trimmedForSave())
+                        onEdit(providerToSave.copyProvider(name = providerToSave.name.trim()))
                     }
                 ) {
                     Row(
@@ -532,13 +411,6 @@ private fun SettingProviderConfigPage(
         ProviderConnectionTestDialog(
             internalProvider = internalProvider,
             onDismissRequest = { showTestDialog = false },
-            onSuccess = {
-                // Проверка прошла — если провайдер был выключен, включаем его сами:
-                // «соединение работает, но выключено» — это загадка, а не настройка
-                if (!internalProvider.enabled) {
-                    onEdit(internalProvider.trimmedForSave())
-                }
-            },
         )
     }
 
@@ -571,53 +443,14 @@ private fun SettingProviderConfigPage(
     }
 }
 
-// Заметный выход из настройки провайдера обратно в мастер первого запуска. Единственная кнопка
-// на странице, которая не сохраняет молча, а ведёт дальше по сценарию.
-@Composable
-private fun WizardContinueCard(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.setting_provider_page_wizard_next),
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                )
-                Text(
-                    text = stringResource(R.string.setting_provider_page_wizard_next_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Icon(HugeIcons.ArrowRight01, contentDescription = null)
-        }
-    }
-}
-
 @Composable
 private fun SettingProviderModelPage(
     provider: ProviderSetting,
-    onEditModels: ((ProviderSetting) -> ProviderSetting) -> Unit,
-    onModelAdded: (Model) -> Unit = {},
+    onEdit: (ProviderSetting) -> Unit
 ) {
     ModelList(
         providerSetting = provider,
-        onMutate = onEditModels,
-        onModelAdded = onModelAdded,
+        onUpdateProvider = onEdit
     )
 }
 
@@ -646,8 +479,7 @@ private fun SettingProviderAdvancedPage(
 @Composable
 private fun ModelList(
     providerSetting: ProviderSetting,
-    onMutate: ((ProviderSetting) -> ProviderSetting) -> Unit,
-    onModelAdded: (Model) -> Unit = {},
+    onUpdateProvider: (ProviderSetting) -> Unit
 ) {
     val providerManager = koinInject<ProviderManager>()
     // 增删、排序已添加的模型不影响远端列表，去掉 models 再作为 key，避免每次编辑都重新请求
@@ -659,21 +491,19 @@ private fun ModelList(
             val models = providerManager.getProviderByType(listKey)
                 .listModels(listKey)
                 .sortedBy { it.modelId }
-                // 先在拉取时补能力，再给静态 registry 兜底，别把 OpenRouter 探测到的覆盖掉
-                .map { it.enrichCapabilities() }
             RemoteModels(models = models)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             e.printStackTrace()
-            // 失败时保留上次拿到的列表；错误在内联卡片里显示
+            // 失败时保留上次拿到的列表
             value.copy(loading = false, error = e)
         }
     }
     var expanded by rememberSaveable { mutableStateOf(true) }
     val lazyListState = rememberLazyListState()
     val reorderableLazyListState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        onMutate { it.moveMove(from.index, to.index) }
+        onUpdateProvider(providerSetting.moveMove(from.index, to.index))
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -705,10 +535,10 @@ private fun ModelList(
                         ModelCard(
                             model = item,
                             onDelete = {
-                                onMutate { it.delModel(item) }
+                                onUpdateProvider(providerSetting.delModel(item))
                             },
                             onEdit = { editedModel ->
-                                onMutate { it.editModel(editedModel) }
+                                onUpdateProvider(providerSetting.editModel(editedModel))
                             },
                             parentProvider = providerSetting,
                             modifier = longPressReorder(isDragging),
@@ -728,16 +558,15 @@ private fun ModelList(
                 remoteModels = remoteModels,
                 onRefresh = { refreshCount++ },
                 selectedModels = providerSetting.models,
-                onAddModel = { model ->
-                    onMutate { it.addModel(model) }
+                onAddModel = {
+                    onUpdateProvider(providerSetting.addModel(it))
                 },
-                onModelAdded = onModelAdded,
-                onRemoveModel = { model ->
-                    onMutate { it.delModel(model) }
+                onRemoveModel = {
+                    onUpdateProvider(providerSetting.delModel(it))
                 },
                 expanded = expanded,
                 parentProvider = providerSetting,
-                onMutate = onMutate
+                onUpdateProvider = onUpdateProvider
             )
         }
     }
@@ -752,58 +581,17 @@ private fun ModelSettingsForm(
 ) {
     val pagerState = rememberPagerState { ModelFormTab.entries.size }
 
-    // Поле ID держит набранное само. Раньше value шло прямо из тела диалога, а оно на каждый
-    // символ пересобиралось целиком — вместе с тремя проходами по реестру моделей (каждый
-    // проход перебирает все определения). Строка возвращалась в поле уже после следующего
-    // нажатия, String-перегрузка OutlinedTextField видела «чужой» текст, переписывала его и
-    // ставила курсор в конец: символы «плыли назад». Теперь в поле пишем только мы, снаружи
-    // подхватываем лишь смену объекта (model.id), как в CommaListField.
-    var modelIdText by remember { mutableStateOf(model.modelId) }
-    // Имя автозаполняется из ID, пока его не тронули руками: иначе набранное «GPT-4o» затиралось
-    // бы при каждой правке ID.
-    var nameAutoFilled by remember {
-        mutableStateOf(model.displayName.isEmpty() || model.displayName == model.modelId)
-    }
-    val latestModel by rememberUpdatedState(model)
-    val duplicateId = !isEdit && parentProvider?.hasModelId(modelIdText, exceptId = model.id) == true
-
-    // Открыли в том же диалоге другой объект — подхватываем его значения
-    LaunchedEffect(model.id) {
-        modelIdText = latestModel.modelId
-        nameAutoFilled =
-            latestModel.displayName.isEmpty() || latestModel.displayName == latestModel.modelId
-    }
-
-    // Возможности по ID подтягиваем паузой в наборе, а не на каждый символ: перебор реестра
-    // стоял ровно в обработчике нажатия клавиши, то есть на пути ввода.
-    LaunchedEffect(modelIdText, isEdit) {
-        if (isEdit) return@LaunchedEffect
-        val id = modelIdText.trim()
-        if (id.isEmpty()) return@LaunchedEffect
-        delay(350)
-        val current = latestModel
-        val filled = current.copy(modelId = id).enrichCapabilities()
-        if (filled.inputModalities != current.inputModalities ||
-            filled.outputModalities != current.outputModalities ||
-            filled.abilities != current.abilities
-        ) {
-            onModelChange(
-                current.copy(
-                    inputModalities = filled.inputModalities,
-                    outputModalities = filled.outputModalities,
-                    abilities = filled.abilities,
-                )
-            )
-        }
-    }
-
     fun setModelId(id: String) {
-        modelIdText = id
-        val current = latestModel
+        val inputModality = ModelRegistry.MODEL_INPUT_MODALITIES.getData(id)
+        val outputModality = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(id)
+        val abilities = ModelRegistry.MODEL_ABILITIES.getData(id)
         onModelChange(
-            current.copy(
+            model.copy(
                 modelId = id,
-                displayName = if (nameAutoFilled) id else current.displayName,
+                displayName = id,
+                inputModalities = inputModality,
+                outputModalities = outputModality,
+                abilities = abilities
             )
         )
     }
@@ -829,13 +617,10 @@ private fun ModelSettingsForm(
                             .verticalScroll(rememberScrollState())
                     ) {
                         OutlinedTextField(
-                            value = modelIdText,
+                            value = model.modelId,
                             onValueChange = {
                                 if (!isEdit) {
-                                    // Без trim() на каждом символе: пробел в идентификаторе —
-                                    // всё равно ошибка, но подрезаем его при сохранении,
-                                    // а не выдёргиваем из поля на нажатии
-                                    setModelId(it)
+                                    setModelId(it.trim())
                                 }
                             },
                             label = { Text(stringResource(R.string.setting_provider_page_model_id)) },
@@ -845,21 +630,13 @@ private fun ModelSettingsForm(
                                     Text(stringResource(R.string.setting_provider_page_model_id_placeholder))
                                 }
                             },
-                            isError = duplicateId,
-                            supportingText = if (duplicateId) {
-                                { Text(stringResource(R.string.setting_provider_page_model_id_duplicate)) }
-                            } else {
-                                null
-                            },
                             enabled = !isEdit
                         )
 
                         OutlinedTextField(
                             value = model.displayName,
                             onValueChange = {
-                                // Пустое имя = «следуй за ID», набранное руками больше не затирается
-                                nameAutoFilled = it.isEmpty()
-                                onModelChange(latestModel.copy(displayName = it))
+                                onModelChange(model.copy(displayName = it))
                             },
                             label = { Text(stringResource(if (isEdit) R.string.setting_provider_page_model_name else R.string.setting_provider_page_model_display_name)) },
                             modifier = Modifier.fillMaxWidth(),
@@ -973,29 +750,12 @@ private fun AddModelButton(
     onAddModel: (Model) -> Unit,
     onRemoveModel: (Model) -> Unit,
     parentProvider: ProviderSetting,
-    onMutate: ((ProviderSetting) -> ProviderSetting) -> Unit,
-    // Только для ручного диалога: выбранное из списка провайдера приходит пачкой и тоста
-    // на каждый тап не заслуживает
-    onModelAdded: (Model) -> Unit = {},
+    onUpdateProvider: (ProviderSetting) -> Unit
 ) {
-    val dialogState = useEditState<Model> { edited ->
-        // Края и пустое имя подрезаем один раз, на сохранении: имя без ввода = ID модели,
-        // иначе кнопка «Добавить» молча стояла бы мёртвой на пустом имени.
-        val modelId = edited.modelId.trim()
-        val model = edited.copy(
-            modelId = modelId,
-            displayName = edited.displayName.trim().ifBlank { modelId },
-        )
-        // Возможности по ID подтягивает отложенный проход в форме, но сохранить можно успеть
-        // раньше паузы. Тогда состояние ещё «по умолчанию» — досчитываем здесь, один раз.
-        // Всё, что человек успел выбрать руками, остаётся как выбрано.
-        val untouched = model.inputModalities == listOf(Modality.TEXT) &&
-            model.outputModalities == listOf(Modality.TEXT) &&
-            model.abilities.isEmpty()
-        val toAdd = if (untouched) model.enrichCapabilities() else model
-        onAddModel(toAdd)
-        onModelAdded(toAdd)
+    val dialogState = useEditState<Model> {
+        onAddModel(it.copy(displayName = it.displayName.trim()))
     }
+    val scope = rememberCoroutineScope()
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1006,28 +766,43 @@ private fun AddModelButton(
             onRefresh = onRefresh,
             selectedModels = selectedModels,
             onModelSelected = { model ->
-                onAddModel(model.enrichCapabilities())
+                val inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId)
+                val outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId)
+                val abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
+                onAddModel(
+                    model.copy(
+                        inputModalities = inputModalities,
+                        outputModalities = outputModalities,
+                        abilities = abilities
+                    )
+                )
             },
             onModelDeselected = { model ->
                 onRemoveModel(model)
             },
-            onAllModelSelected = { models ->
-                onMutate { stored ->
-                    stored.copyProvider(
-                        models = stored.models + models
-                            .filter { model -> stored.models.none { existing -> existing.modelId == model.modelId } }
-                            .map { model -> model.enrichCapabilities() }
+            onAllModelSelected = {
+                onUpdateProvider(
+                    parentProvider.copyProvider(
+                        models = parentProvider.models + it.filter { model ->
+                            parentProvider.models.none { existing -> existing.modelId == model.modelId }
+                        }.map { model ->
+                            model.copy(
+                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
+                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
+                                abilities = ModelRegistry.MODEL_ABILITIES.getData(model.modelId)
+                            )
+                        }
                     )
-                }
+                )
             },
             onAllModelDeselected = { filteredModels ->
-                onMutate { stored ->
-                    stored.copyProvider(
-                        models = stored.models.filter { model ->
+                onUpdateProvider(
+                    parentProvider.copyProvider(
+                        models = parentProvider.models.filter { model ->
                             filteredModels.none { filtered -> filtered.modelId == model.modelId }
                         }
                     )
-                }
+                )
             }
         )
 
@@ -1057,16 +832,20 @@ private fun AddModelButton(
 
     if (dialogState.isEditing) {
         dialogState.currentState?.let { modelState ->
-            GlassModalBottomSheet(
+            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+            ModalBottomSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
                 },
-                useOverlayHost = true,
+                sheetState = sheetState,
                 sheetGesturesEnabled = false,
                 dragHandle = {
                     IconButton(
                         onClick = {
-                            dialogState.dismiss()
+                            scope.launch {
+                                sheetState.hide()
+                                dialogState.dismiss()
+                            }
                         }
                     ) {
                         Icon(HugeIcons.ArrowDown01, null)
@@ -1112,16 +891,10 @@ private fun AddModelButton(
                         }
                         Button(
                             onClick = {
-                                if (modelState.modelId.isNotBlank() &&
-                                    !parentProvider.hasModelId(modelState.modelId, exceptId = modelState.id)
-                                ) {
+                                if (modelState.modelId.isNotBlank() && modelState.displayName.isNotBlank()) {
                                     dialogState.confirm()
                                 }
                             },
-                            // Мёртвая кнопка без причины — это и было «кривое добавление»:
-                            // без ID сохранять нечего, а дубль по modelId ломает выбор в списке
-                            enabled = modelState.modelId.isNotBlank() &&
-                                !parentProvider.hasModelId(modelState.modelId, exceptId = modelState.id),
                         ) {
                             Text(stringResource(R.string.setting_provider_page_add))
                         }
@@ -1144,10 +917,9 @@ private fun ModelPicker(
 ) {
     var showModal by remember { mutableStateOf(false) }
     if (showModal) {
-        GlassModalBottomSheet(
+        ModalBottomSheet(
             onDismissRequest = { showModal = false },
             sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
-            useOverlayHost = true,
         ) {
             var filterText by remember { mutableStateOf("") }
             val filteredModels = remoteModels.models.filterByKeywords(filterText)
@@ -1177,7 +949,7 @@ private fun ModelPicker(
                         onClick = onRefresh,
                         enabled = !remoteModels.loading,
                     ) {
-                        Icon(HugeIcons.Refresh01, contentDescription = "Refresh")
+                        Icon(HugeIcons.Refresh01, contentDescription = stringResource(R.string.refresh))
                     }
 
                     val unselectedCount = filteredModels.count { model ->
@@ -1237,20 +1009,9 @@ private fun ModelPicker(
                     contentPadding = PaddingValues(8.dp),
                 ) {
                     itemsIndexed(filteredModels) { index, it ->
-                        val rowShape = cardGroupItemShape(index, filteredModels.size, LocalListItemStyle.current)
-                        val rowColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        val policy = rememberPanelPolicy()
                         Surface(
-                            shape = rowShape,
-                            modifier = Modifier.glassSurfaceFor(
-                                target = GlassTarget.CARD,
-                                shape = rowShape,
-                                policy = policy,
-                                containerColor = rowColor,
-                                // 行之间本来就有 2dp 缝，每行都画一整圈亮边会变成一叠横线
-                                edges = false,
-                            ),
-                            color = policy.containerColorFor(GlassTarget.CARD, rowColor),
+                            shape = cardGroupItemShape(index, filteredModels.size),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1280,7 +1041,13 @@ private fun ModelPicker(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        val modelMeta = remember(it) { it.enrichCapabilities() }
+                                        val modelMeta = remember(it) {
+                                            it.copy(
+                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
+                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
+                                                abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
+                                            )
+                                        }
                                         ModelModalityTag(
                                             model = modelMeta,
                                         )
@@ -1302,12 +1069,7 @@ private fun ModelPicker(
                                         }
                                     }
                                 ) {
-                                    Icon(
-                                        if (added) HugeIcons.Tick01 else HugeIcons.Add01,
-                                        contentDescription = stringResource(
-                                            if (added) R.string.delete else R.string.add
-                                        ),
-                                    )
+                                    Icon(if (added) HugeIcons.Tick01 else HugeIcons.Add01, null)
                                 }
                             }
                         }
@@ -1341,7 +1103,7 @@ private fun ModelPicker(
                 showModal = true
             }
         ) {
-            Icon(HugeIcons.Package01, stringResource(R.string.setting_model_page_title))
+            Icon(HugeIcons.Package01, null)
         }
     }
 }
@@ -1464,13 +1226,12 @@ private val ContextLengthPresets = listOf(128_000, 200_000, 1_000_000)
 
 @Composable
 private fun ModelContextLengthSelector(
-    // У форка contextLength nullable: null = «неизвестно» (у апстрима был бы 1_000_000)
-    contextLength: Int?,
+    contextLength: Int,
     onUpdateContextLength: (Int) -> Unit
 ) {
-    var custom by remember { mutableStateOf(contextLength == null || contextLength !in ContextLengthPresets) }
+    var custom by remember { mutableStateOf(contextLength !in ContextLengthPresets) }
     // 输入过程中允许为空，只有合法的正整数才写回模型
-    var customText by remember { mutableStateOf(contextLength?.toString().orEmpty()) }
+    var customText by remember { mutableStateOf(contextLength.toString()) }
 
     Text(
         stringResource(R.string.setting_provider_page_context_length),
@@ -1517,20 +1278,21 @@ private fun ModelCard(
     onEdit: (Model) -> Unit,
     parentProvider: ProviderSetting
 ) {
-    val dialogState = useEditState<Model> { edited ->
-        val modelId = edited.modelId.trim()
-        onEdit(edited.copy(modelId = modelId, displayName = edited.displayName.trim().ifBlank { modelId }))
+    val dialogState = useEditState<Model> {
+        onEdit(it.copy(displayName = it.displayName.trim()))
     }
+    val scope = rememberCoroutineScope()
     var showDeleteDialog by remember { mutableStateOf(false) }
 
 
     if (dialogState.isEditing) {
         dialogState.currentState?.let { editingModel ->
-            GlassModalBottomSheet(
+            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+            ModalBottomSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
                 },
-                useOverlayHost = true,
+                sheetState = sheetState,
                 sheetGesturesEnabled = false,
                 dragHandle = null,
             ) {
@@ -1547,7 +1309,10 @@ private fun ModelCard(
                     ) {
                         IconButton(
                             onClick = {
-                                dialogState.dismiss()
+                                scope.launch {
+                                    sheetState.hide()
+                                    dialogState.dismiss()
+                                }
                             },
                             modifier = Modifier.align(Alignment.CenterStart)
                         ) {
@@ -1602,7 +1367,7 @@ private fun ModelCard(
     Card(
         onClick = { dialogState.open(model.copy()) },
         modifier = modifier,
-        shape = scaledCornerShape(20.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = CustomColors.listItemColors.containerColor
         ),
@@ -1764,7 +1529,7 @@ private fun ProviderOverrideSettings(
         if (providerOverride != null) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = scaledCornerShape(20.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Column(
@@ -1792,14 +1557,14 @@ private fun ProviderOverrideSettings(
                                 showProviderConfig = true
                             }
                         ) {
-                            Icon(HugeIcons.Tools, contentDescription = stringResource(R.string.accessibility_edit_override))
+                            Icon(HugeIcons.Tools, contentDescription = stringResource(R.string.setting_provider_page_configure_provider_override))
                         }
                         IconButton(
                             onClick = {
                                 onUpdateProviderOverride(null)
                             }
                         ) {
-                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.accessibility_remove_override))
+                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.setting_provider_page_remove_provider_override))
                         }
                     }
                 }
@@ -1824,9 +1589,8 @@ private fun ProviderOverrideSettings(
         }
 
         // Provider configuration modal
-        val currentEditingProvider = editingProvider
-        if (showProviderConfig && currentEditingProvider != null) {
-            GlassModalBottomSheet(
+        if (showProviderConfig && editingProvider != null) {
+            ModalBottomSheet(
                 onDismissRequest = {
                     showProviderConfig = false
                     editingProvider = null
@@ -1834,9 +1598,8 @@ private fun ProviderOverrideSettings(
                 sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
                 // 和服务商详情页同一个底色，里面的分段表单才分得开
                 containerColor = CustomColors.topBarColors.containerColor,
-                useOverlayHost = true,
             ) {
-                var internalProvider by remember(currentEditingProvider) { mutableStateOf(currentEditingProvider) }
+                var internalProvider by remember(editingProvider) { mutableStateOf(editingProvider!!) }
 
                 Column(
                     modifier = Modifier
@@ -1877,7 +1640,7 @@ private fun ProviderOverrideSettings(
                         }
                         Button(
                             onClick = {
-                                onUpdateProviderOverride(internalProvider.trimmedForSave())
+                                onUpdateProviderOverride(internalProvider.copyProvider(name = internalProvider.name.trim()))
                                 showProviderConfig = false
                                 editingProvider = null
                             },
@@ -1888,37 +1651,5 @@ private fun ProviderOverrideSettings(
                 }
             }
         }
-    }
-}
-
-/**
- * Prefer capabilities auto-detected at fetch time (OpenRouter's /models populates
- * supportedParameters, modalities, abilities and the IMAGE model type); only fall back to
- * the static ModelRegistry lookup for providers that return bare model ids. Without this,
- * the registry lookup clobbered OpenRouter's detected image/tool/reasoning capabilities.
- */
-private fun Model.enrichCapabilities(): Model =
-    if (supportedParameters.isNotEmpty()) {
-        this
-    } else {
-        copy(
-            inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(modelId),
-            outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(modelId),
-            abilities = ModelRegistry.MODEL_ABILITIES.getData(modelId),
-        )
-    }
-
-/**
- * Есть ли у провайдера модель с таким ID.
- *
- * Сравнение по `modelId`, а не по `id`: список моделей у диалога добавления ключуется по
- * `modelId` (так же его сравнивает [ModelPicker]), поэтому второй экземпляр с тем же ID
- * выглядел бы в пикере уже добавленным. [exceptId] — сам редактируемый объект.
- */
-private fun ProviderSetting.hasModelId(modelId: String, exceptId: Uuid? = null): Boolean {
-    val target = modelId.trim()
-    if (target.isEmpty()) return false
-    return models.any { model ->
-        (exceptId == null || model.id != exceptId) && model.modelId.trim().equals(target, ignoreCase = true)
     }
 }

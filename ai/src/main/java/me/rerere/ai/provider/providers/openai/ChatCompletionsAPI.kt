@@ -20,7 +20,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -49,19 +48,17 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
-import me.rerere.ai.util.HttpException
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.stringSafe
-import me.rerere.common.android.Logging
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonArrayOrNull
 import me.rerere.common.http.jsonObjectOrNull
@@ -78,11 +75,6 @@ import okhttp3.sse.EventSourceListener
 import kotlin.time.Clock
 
 private const val TAG = "ChatCompletionsAPI"
-
-// Same wording toToolResultContent() already uses when downgrading a tool-result image to
-// text for a model without image input support; reused here for consistency.
-private const val IMAGE_UNSUPPORTED_PLACEHOLDER =
-    "[Image output omitted: current model does not support image input]"
 
 class ChatCompletionsAPI(
     private val client: OkHttpClient,
@@ -112,16 +104,14 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (Logging.isDebugLoggingEnabled()) {
-            logRequestBody(TAG, "generateText") { json.encodeToString(redactSecrets(requestBody)) }
-        }
+        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+            throw Exception("Failed to get response: ${response.code} ${response.body?.string()}")
         }
 
-        val bodyStr = response.body.string()
+        val bodyStr = response.body?.string() ?: ""
         val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
 
         // 从 JsonObject 中提取必要的信息
@@ -170,12 +160,10 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (Logging.isDebugLoggingEnabled()) {
-            logRequestBody(TAG, "streamText") { json.encodeToString(redactSecrets(requestBody)) }
-        }
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // just for debugging response body
-        // println(client.newCall(request).await().body.string())
+        // println(client.newCall(request).await().body?.string())
 
         val decoder = ChatCompletionsStreamDecoder()
 
@@ -194,37 +182,33 @@ class ChatCompletionsAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $data")
+                logResponseContent(TAG) { "onEvent: $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
                     if (result.completed) close()
-                } catch (e: HttpException) {
-                    close(e)
                 } catch (e: Throwable) {
-                    // A single malformed/unparseable line must not escape this
-                    // callback: an uncaught exception here propagates through
-                    // OkHttp's SSE reader and aborts the whole stream instead of
-                    // just skipping this one line.
-                    Log.w(TAG, "onEvent: skipping malformed chunk (${e.message})", e)
+                    close(e)
                 }
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
 
-                Log.w(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response", t)
+                t?.printStackTrace()
+                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        Log.d(TAG, "onFailure: error body $bodyElement")
+                        logResponseContent(TAG) { "onFailure: $bodyElement" }
                         exception = bodyElement.parseErrorDetail()
                         Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw", e)
+                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                    e.printStackTrace()
                     exception = e
                 } finally {
                     close(exception)
@@ -254,27 +238,21 @@ class ChatCompletionsAPI(
     ): JsonObject {
         val host = providerSetting.baseUrl.toHttpUrl().host
         val isOpenRouter = host == "openrouter.ai"
-        // OpenRouter prompt caching: add per-block cache_control breakpoints for every model.
-        // Anthropic/Gemini/Qwen need them explicitly; providers that cache automatically
-        // (OpenAI/DeepSeek/Grok/MiniMax) have the field stripped by OpenRouter. So this is safe
-        // for any model and, unlike top-level cache_control, never pins routing to one upstream.
-        val openRouterCache = isOpenRouter && providerSetting.promptCaching
-        val messagesArray = buildMessages(
-            messages = messages,
-            includeHistoryReasoning = providerSetting.includeHistoryReasoning,
-            openRouterCache = openRouterCache,
-            reasoningReplayFormat = when (host) {
-                "openrouter.ai" -> ReasoningReplayFormat.OPENROUTER_DETAILS
-                "api.mistral.ai" -> ReasoningReplayFormat.MISTRAL_THINKING_CHUNK
-                else -> ReasoningReplayFormat.REASONING_CONTENT
-            },
-            supportInputModalities = params.model.inputModalities,
-        ).let {
-            if (openRouterCache) insertOpenRouterCacheControl(it) else it
-        }
         return buildJsonObject {
             put("model", params.model.modelId)
-            put("messages", messagesArray)
+            put(
+                "messages",
+                buildMessages(
+                    messages = messages,
+                    includeHistoryReasoning = providerSetting.includeHistoryReasoning,
+                    reasoningReplayFormat = when (host) {
+                        "openrouter.ai" -> ReasoningReplayFormat.OPENROUTER_DETAILS
+                        "api.mistral.ai" -> ReasoningReplayFormat.MISTRAL_THINKING_CHUNK
+                        else -> ReasoningReplayFormat.REASONING_CONTENT
+                    },
+                    supportInputModalities = params.model.inputModalities,
+                )
+            )
 
             if (isModelAllowTemperature(params.model)) {
                 if (params.temperature != null) put("temperature", params.temperature)
@@ -292,30 +270,13 @@ class ChatCompletionsAPI(
             }
 
             // open router适配
-            if(isOpenRouter) {
-                // Ask OpenRouter to report the real generation cost in the usage object
-                // (surfaced per-message in the UI). Works for both streamed and non-streamed.
-                put("usage", buildJsonObject {
-                    put("include", true)
-                })
+            if (isOpenRouter) {
                 params.sessionId?.let { put("session_id", it) }
                 if (params.model.outputModalities.contains(Modality.IMAGE)) {
                     put("modalities", buildJsonArray {
                         add("image")
                         add("text")
                     })
-                }
-                // Provider routing preferences (sort/order/only/ignore/max_price/...).
-                // Forces require_parameters when the request carries tools so a provider
-                // that can't do tool-calling isn't picked and silently drops them.
-                val hasTools = params.model.abilities.contains(ModelAbility.TOOL) && params.tools.isNotEmpty()
-                buildProviderObject(providerSetting.routing, hasToolsOrSchema = hasTools)?.let {
-                    put("provider", it)
-                }
-                // Fallback models: tried in order when the primary `model` is down,
-                // rate-limited, or refuses on moderation.
-                buildFallbackModelsArray(params.model.modelId, providerSetting.routing)?.let {
-                    put("models", it)
                 }
             }
 
@@ -490,83 +451,6 @@ class ChatCompletionsAPI(
         }.mergeCustomBody(params.customBody)
     }
 
-    // Mirrors the native ClaudeProvider's breakpoint placement, but in OpenAI message
-    // shape: mark the static system prefix and the cacheable conversation prefix (the
-    // second-to-last user turn). Two of OpenRouter's four allowed breakpoints.
-    private fun insertOpenRouterCacheControl(messages: JsonArray): JsonArray {
-        val systemIndex = messages.indexOfLast {
-            it.jsonObject["role"]?.jsonPrimitive?.contentOrNull == "system"
-        }
-        val userIndices = messages.mapIndexedNotNull { index, msg ->
-            if (msg.jsonObject["role"]?.jsonPrimitive?.contentOrNull == "user") index else null
-        }
-        val userTarget = if (userIndices.size >= 2) userIndices[userIndices.size - 2] else -1
-
-        if (systemIndex < 0 && userTarget < 0) return messages
-
-        return JsonArray(messages.mapIndexed { index, msg ->
-            when (index) {
-                // System: breakpoint on the FIRST (stable) block so the volatile block
-                // (memory / recent chats) after it does not invalidate the cached prefix.
-                systemIndex -> msg.jsonObject.withCacheControlOnFirstBlock()
-                userTarget -> msg.jsonObject.withCacheControlOnLastBlock()
-                else -> msg
-            }
-        })
-    }
-
-    private fun JsonObject.withCacheControlOnFirstBlock(): JsonObject {
-        val ephemeral = buildJsonObject { put("type", "ephemeral") }
-        val newContent: JsonArray = when (val content = this["content"]) {
-            is JsonPrimitive -> buildJsonArray {
-                add(buildJsonObject {
-                    put("type", "text")
-                    put("text", content.contentOrNull ?: "")
-                    put("cache_control", ephemeral)
-                })
-            }
-
-            is JsonArray -> {
-                if (content.isEmpty()) return this
-                JsonArray(content.mapIndexed { idx, block ->
-                    if (idx == 0 && block is JsonObject) {
-                        JsonObject(block + ("cache_control" to ephemeral))
-                    } else block
-                })
-            }
-
-            else -> return this
-        }
-        return JsonObject(this + ("content" to newContent))
-    }
-
-    // Attach cache_control to the last content block, promoting a plain-string content
-    // to the array form that can carry the field.
-    private fun JsonObject.withCacheControlOnLastBlock(): JsonObject {
-        val ephemeral = buildJsonObject { put("type", "ephemeral") }
-        val newContent: JsonArray = when (val content = this["content"]) {
-            is JsonPrimitive -> buildJsonArray {
-                add(buildJsonObject {
-                    put("type", "text")
-                    put("text", content.contentOrNull ?: "")
-                    put("cache_control", ephemeral)
-                })
-            }
-
-            is JsonArray -> {
-                if (content.isEmpty()) return this
-                JsonArray(content.mapIndexed { idx, block ->
-                    if (idx == content.lastIndex && block is JsonObject) {
-                        JsonObject(block + ("cache_control" to ephemeral))
-                    } else block
-                })
-            }
-
-            else -> return this
-        }
-        return JsonObject(this + ("content" to newContent))
-    }
-
     private fun isModelAllowTemperature(model: Model): Boolean {
         val isMoonshotRestricted = ModelRegistry.KIMI_K2_5.match(model.modelId) ||
             ModelRegistry.KIMI_K2_6.match(model.modelId) ||
@@ -580,7 +464,6 @@ class ChatCompletionsAPI(
     private fun buildMessages(
         messages: List<UIMessage>,
         includeHistoryReasoning: Boolean = true,
-        openRouterCache: Boolean = false,
         reasoningReplayFormat: ReasoningReplayFormat = ReasoningReplayFormat.REASONING_CONTENT,
         supportInputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
     ) = buildJsonArray {
@@ -595,11 +478,7 @@ class ChatCompletionsAPI(
                     supportInputModalities = supportInputModalities,
                 )
             } else {
-                addNonAssistantMessage(
-                    message,
-                    openRouterCache = openRouterCache,
-                    supportInputModalities = supportInputModalities,
-                )
+                addNonAssistantMessage(message)
             }
         }
     }
@@ -634,7 +513,6 @@ class ChatCompletionsAPI(
                         contentParts = contentBuffer,
                         tools = group.tools,
                         reasoningPart = reasoningPart,
-                        supportInputModalities = supportInputModalities,
                         reasoningReplayFormat = reasoningReplayFormat,
                     )?.let { assistantMessage ->
                         add(assistantMessage)
@@ -642,51 +520,12 @@ class ChatCompletionsAPI(
                     contentBuffer.clear()
                     reasoningPart = null // 清空，下一个 group 可能有新的 reasoning
 
-                    // 紧跟 tool 结果消息: 同一批工具调用的结果必须全部连续输出, 中间不能
-                    // 插入任何其他消息, 否则部分 provider 会报 "no tool output found for
-                    // tool call" (issue #104). ChatCompletions 的 role:"tool" 内容必须始终
-                    // 是纯字符串, 图片改为在本批全部结果之后统一以一条 role:"user" 消息带出。
-                    val liftedImages = mutableListOf<Pair<UIMessagePart.Tool, UIMessagePart.Image>>()
+                    // 紧跟 tool 结果消息
                     group.tools.forEach { tool ->
                         add(buildJsonObject {
                             put("role", "tool")
                             put("tool_call_id", tool.toolCallId)
                             put("content", tool.toToolResultContent(supportInputModalities))
-                        })
-                        if (Modality.IMAGE in supportInputModalities) {
-                            tool.output.filterIsInstance<UIMessagePart.Image>().forEach { image ->
-                                liftedImages.add(tool to image)
-                            }
-                        }
-                    }
-                    // Image lift: ChatCompletions tool messages are text-only, so any
-                    // UIMessagePart.Image returned by a tool would be invisible to a
-                    // vision-capable model otherwise. Emit a single follow-up user message,
-                    // after every tool result of this batch, that carries those images so
-                    // the model actually sees them on its next turn (e.g. take_screenshot,
-                    // take_photo, etc.), while keeping tool_call/tool_result pairing intact.
-                    if (liftedImages.isNotEmpty()) {
-                        add(buildJsonObject {
-                            put("role", "user")
-                            putJsonArray("content") {
-                                liftedImages.forEach { (tool, image) ->
-                                    add(buildJsonObject {
-                                        put("type", "text")
-                                        put("text", "[Tool ${tool.toolName} produced the image below.]")
-                                    })
-                                    add(buildJsonObject {
-                                        image.encodeBase64().onSuccess { encodedImage ->
-                                            put("type", "image_url")
-                                            put("image_url", buildJsonObject {
-                                                put("url", encodedImage.base64)
-                                            })
-                                        }.onFailure {
-                                            put("type", "text")
-                                            put("text", "(image encode failed: ${it.message})")
-                                        }
-                                    })
-                                }
-                            }
                         })
                     }
                 }
@@ -699,7 +538,6 @@ class ChatCompletionsAPI(
                 contentParts = contentBuffer,
                 tools = emptyList(),
                 reasoningPart = reasoningPart,
-                supportInputModalities = supportInputModalities,
                 reasoningReplayFormat = reasoningReplayFormat,
             )?.let { assistantMessage ->
                 add(assistantMessage)
@@ -711,7 +549,6 @@ class ChatCompletionsAPI(
         contentParts: List<UIMessagePart>,
         tools: List<UIMessagePart.Tool>,
         reasoningPart: UIMessagePart.Reasoning?,
-        supportInputModalities: List<Modality>,
         reasoningReplayFormat: ReasoningReplayFormat,
     ): JsonObject? {
         val hasUsableContent = contentParts.any { part ->
@@ -781,20 +618,15 @@ class ChatCompletionsAPI(
 
                             is UIMessagePart.Image -> {
                                 add(buildJsonObject {
-                                    if (Modality.IMAGE !in supportInputModalities) {
+                                    part.encodeBase64().onSuccess { encodedImage ->
+                                        put("type", "image_url")
+                                        put("image_url", buildJsonObject {
+                                            put("url", encodedImage.base64)
+                                        })
+                                    }.onFailure {
+                                        it.printStackTrace()
                                         put("type", "text")
-                                        put("text", IMAGE_UNSUPPORTED_PLACEHOLDER)
-                                    } else {
-                                        part.encodeBase64().onSuccess { encodedImage ->
-                                            put("type", "image_url")
-                                            put("image_url", buildJsonObject {
-                                                put("url", encodedImage.base64)
-                                            })
-                                        }.onFailure {
-                                            Log.w(TAG, "failed to encode image to base64", it)
-                                            put("type", "text")
-                                            put("text", "")
-                                        }
+                                        put("text", "")
                                     }
                                 })
                             }
@@ -824,37 +656,11 @@ class ChatCompletionsAPI(
         }
     }
 
-    private fun JsonArrayBuilder.addNonAssistantMessage(
-        message: UIMessage,
-        openRouterCache: Boolean = false,
-        supportInputModalities: List<Modality>,
-    ) {
+    private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage) {
         add(buildJsonObject {
             put("role", JsonPrimitive(message.role.name.lowercase()))
 
-            val textParts = message.parts.filterIsInstance<UIMessagePart.Text>()
-            val allText = message.parts.isNotEmpty() && message.parts.all { it is UIMessagePart.Text }
-
-            if (message.role == MessageRole.SYSTEM && allText && openRouterCache && textParts.size >= 2) {
-                // Emit the system prompt as content blocks [stable, volatile] so the
-                // cache_control breakpoint can land on the stable (first) block; the
-                // volatile block after it does not bust the prefix hash.
-                putJsonArray("content") {
-                    // Append "\n" to every block but the last so the concatenated block
-                    // text equals the "\n"-joined non-caching form below (stable\nvolatile
-                    // either way); otherwise cache-on and cache-off send different prompts.
-                    textParts.forEachIndexed { index, part ->
-                        add(buildJsonObject {
-                            put("type", "text")
-                            put("text", if (index == textParts.lastIndex) part.text else "${part.text}\n")
-                        })
-                    }
-                }
-            } else if (message.role == MessageRole.SYSTEM && allText) {
-                // Non-caching path: join the stable+volatile parts into a single string,
-                // byte-identical to the combined system prompt other providers received.
-                put("content", textParts.joinToString("\n") { it.text })
-            } else if (message.parts.isOnlyTextPart()) {
+            if (message.parts.isOnlyTextPart()) {
                 put("content", message.parts.filterIsInstance<UIMessagePart.Text>().first().text)
             } else {
                 putJsonArray("content") {
@@ -869,20 +675,15 @@ class ChatCompletionsAPI(
 
                             is UIMessagePart.Image -> {
                                 add(buildJsonObject {
-                                    if (Modality.IMAGE !in supportInputModalities) {
+                                    part.encodeBase64().onSuccess { encodedImage ->
+                                        put("type", "image_url")
+                                        put("image_url", buildJsonObject {
+                                            put("url", encodedImage.base64)
+                                        })
+                                    }.onFailure {
+                                        it.printStackTrace()
                                         put("type", "text")
-                                        put("text", IMAGE_UNSUPPORTED_PLACEHOLDER)
-                                    } else {
-                                        part.encodeBase64().onSuccess { encodedImage ->
-                                            put("type", "image_url")
-                                            put("image_url", buildJsonObject {
-                                                put("url", encodedImage.base64)
-                                            })
-                                        }.onFailure {
-                                            Log.w(TAG, "failed to encode image to base64", it)
-                                            put("type", "text")
-                                            put("text", "")
-                                        }
+                                        put("text", "")
                                     }
                                 })
                             }
@@ -896,22 +697,50 @@ class ChatCompletionsAPI(
     }
 
     private fun UIMessagePart.Tool.toToolResultContent(supportInputModalities: List<Modality>): JsonElement {
-        // ChatCompletions role:"tool" content must always be a plain string (issue #104):
-        // providers reject array content there. Images go out separately as a lifted
-        // role:"user" message (see addAssistantMessages), so here they only leave a
-        // truthful placeholder pointing at that follow-up message.
+        // 只考虑文字和图片;只有模型支持图片输入时,图片才作为多模态内容回传,否则以文本占位,避免发给不支持的模型报错
         val supportsImageInput = Modality.IMAGE in supportInputModalities
-        return JsonPrimitive(output.mapNotNull { part ->
-            when (part) {
-                is UIMessagePart.Text -> part.text
-                is UIMessagePart.Image -> if (supportsImageInput) {
-                    "[Image output attached in the following user message]"
-                } else {
-                    "[Image output omitted: current model does not support image input]"
+        val hasImageToSend = output.any { it is UIMessagePart.Image && supportsImageInput }
+        return if (!hasImageToSend) {
+            JsonPrimitive(output.mapNotNull { part ->
+                when (part) {
+                    is UIMessagePart.Text -> part.text
+                    is UIMessagePart.Image -> "[Image output omitted: current model does not support image input]"
+                    else -> null
                 }
-                else -> null
+            }.joinToString("\n"))
+        } else {
+            buildJsonArray {
+                output.forEach { part ->
+                    when (part) {
+                        is UIMessagePart.Text -> {
+                            if (part.text.isNotBlank()) {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", part.text)
+                                })
+                            }
+                        }
+
+                        is UIMessagePart.Image -> {
+                            add(buildJsonObject {
+                                part.encodeBase64().onSuccess { encodedImage ->
+                                    put("type", "image_url")
+                                    put("image_url", buildJsonObject {
+                                        put("url", encodedImage.base64)
+                                    })
+                                }.onFailure {
+                                    Log.w(TAG, "encode tool result image failed: ${part.url}", it)
+                                    put("type", "text")
+                                    put("text", "Error: Failed to encode image to base64")
+                                }
+                            })
+                        }
+
+                        else -> {}
+                    }
+                }
             }
-        }.joinToString("\n"))
+        }
     }
 
     private fun parseMessage(jsonObject: JsonObject): UIMessage {
@@ -945,12 +774,7 @@ class ChatCompletionsAPI(
                 }
                 toolCalls.forEach { toolCalls ->
                     val type = toolCalls.jsonObject["type"]?.jsonPrimitive?.contentOrNull
-                    if (!type.isNullOrEmpty() && type != "function") {
-                        // Skip unsupported tool-call types rather than throwing, which would
-                        // crash the stream. Today only "function" is handled.
-                        Log.w(TAG, "skipping unsupported tool call type: $type")
-                        return@forEach
-                    }
+                    if (!type.isNullOrEmpty() && type != "function") error("tool call type not supported: $type")
                     val toolCallId = toolCalls.jsonObject["id"]?.jsonPrimitive?.contentOrNull
                     val toolName =
                         toolCalls.jsonObject["function"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
@@ -970,12 +794,11 @@ class ChatCompletionsAPI(
                     val imageObject = image.jsonObjectOrNull ?: return@forEach
                     val type = imageObject["type"]?.jsonPrimitive?.contentOrNull ?: return@forEach
                     if (type != "image_url") return@forEach
-                    val url = imageObject["image_url"]?.jsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull ?: return@forEach
-                    // OpenRouter image models return data:image/<mime>;base64,... for any mime
-                    // (png/jpeg/webp). Parse mime-agnostically; the old png-hardcoded substring
-                    // returned garbage for non-png images.
-                    val parsed = parseImageDataUri(url) ?: return@forEach
-                    add(UIMessagePart.Image(parsed.base64))
+                    val url =
+                        imageObject["image_url"]?.jsonObjectOrNull?.get("url")?.jsonPrimitive?.contentOrNull
+                            ?: return@forEach
+                    require(url.startsWith("data:image")) { "Only data uri is supported" }
+                    add(UIMessagePart.Image(url))
                 }
             },
             annotations = parseAnnotations(
@@ -987,9 +810,9 @@ class ChatCompletionsAPI(
     }
 
     private fun parseAnnotations(jsonArray: JsonArray): List<UIMessageAnnotation> {
-        return jsonArray.mapNotNull { element ->
+        return jsonArray.map { element ->
             val type =
-                element.jsonObject["type"]?.jsonPrimitive?.contentOrNull
+                element.jsonObject["type"]?.jsonPrimitive?.contentOrNull ?: error("type is null")
             when (type) {
                 "url_citation" -> {
                     UIMessageAnnotation.UrlCitation(
@@ -1001,13 +824,7 @@ class ChatCompletionsAPI(
                     )
                 }
 
-                else -> {
-                    // Newer providers add annotation types (file_citation, web_search_result,
-                    // ...). Skip unknown/missing types instead of throwing, which would crash
-                    // the whole stream for the user.
-                    Log.w(TAG, "skipping unknown annotation type: $type")
-                    null
-                }
+                else -> error("unknown annotation type: $type")
             }
         }
     }
@@ -1024,10 +841,7 @@ class ChatCompletionsAPI(
             jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
                 ?: jsonObject["cached_tokens"]?.jsonPrimitive?.intOrNull
                 ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
-            // OpenRouter reports the generation cost (USD) here when the request asks for it
-            // via usage:{include:true}. Other OpenAI-compatible providers omit it -> null.
-            cost = jsonObject["cost"]?.jsonPrimitive?.doubleOrNull
+                ?: 0
         )
     }
 

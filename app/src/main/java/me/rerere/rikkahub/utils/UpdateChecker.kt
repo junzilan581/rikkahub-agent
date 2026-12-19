@@ -10,23 +10,27 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.rerere.common.http.await
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.BuildConfig
-import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.Settings
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+private const val API_URL = "https://updates.rikka-ai.com/"
 
 class UpdateChecker(
     private val client: OkHttpClient,
     appScope: AppScope,
-    private val apiUrl: String = BuildConfig.UPDATE_API_URL,
-    private val currentVersionName: String = BuildConfig.VERSION_NAME,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -36,31 +40,32 @@ class UpdateChecker(
         initialValue = UiState.Loading,
     )
 
+    /**
+     * 要展示给用户的更新状态：Play 版、设置还没加载完、用户暂时关闭了更新提醒时都不检查，保持 Loading。
+     */
+    fun visibleUpdateState(settings: Flow<Settings>): Flow<UiState<UpdateInfo>> = settings
+        .map { settings ->
+            !BuildConfig.IS_PLAY_STORE &&
+                !settings.init &&
+                settings.displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { enabled ->
+            if (enabled) updateState else flowOf(UiState.Loading)
+        }
+
     private fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
         emit(UiState.Loading)
-        if (apiUrl.isBlank()) {
-            emit(
-                UiState.Success(
-                    UpdateInfo(
-                        version = currentVersionName,
-                        publishedAt = "",
-                        changelog = "",
-                        downloads = emptyList()
-                    )
-                )
-            )
-            return@flow
-        }
         emit(
             UiState.Success(
                 data = try {
                     val response = client.newCall(
                         Request.Builder()
-                            .url(apiUrl)
+                            .url(API_URL)
                             .get()
                             .addHeader(
                                 "User-Agent",
-                                "RikkaHub $currentVersionName #${BuildConfig.VERSION_CODE}"
+                                "RikkaHub ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
                             )
                             .build()
                     ).await()
@@ -83,7 +88,7 @@ class UpdateChecker(
             val request = DownloadManager.Request(download.url.toUri()).apply {
                 // 设置下载时通知栏的标题和描述
                 setTitle(download.name)
-                setDescription(context.getString(R.string.update_download_description))
+                setDescription("正在下载更新包...")
                 // 下载完成后通知栏可见
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 // 设置文件保存路径
@@ -96,7 +101,7 @@ class UpdateChecker(
             dm.enqueue(request)
             // 你可以保存返回的downloadId到本地，以便后续查询下载进度或状态
         }.onFailure {
-            Toast.makeText(context, context.getString(R.string.error_update_failed), Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
             context.openUrl(download.url) // 跳转到下载页面
         }
     }

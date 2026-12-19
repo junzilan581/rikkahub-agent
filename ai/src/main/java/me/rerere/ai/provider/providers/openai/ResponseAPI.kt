@@ -1,7 +1,6 @@
 package me.rerere.ai.provider.providers.openai
 
 import android.util.Log
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -32,7 +31,6 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.provider.BuiltInTools
-import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
@@ -58,12 +56,11 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
-import me.rerere.ai.util.redactSecrets
 import me.rerere.ai.util.stringSafe
-import me.rerere.common.android.Logging
 import me.rerere.common.http.await
 import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.common.http.jsonPrimitiveOrNull
@@ -76,116 +73,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
-import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
 
 private const val TAG = "ResponseAPI"
-private val USER_CANCELLATION_MARKERS = listOf(
-    "canceled by user",
-    "cancelled by user",
-    "user_canceled",
-    "user_cancelled",
-)
-
-private fun isCancellationFailure(failure: Throwable): Boolean =
-    generateSequence(failure) { it.cause }
-        .take(8)
-        .any { cause ->
-            cause is CancellationException ||
-                USER_CANCELLATION_MARKERS.any { marker ->
-                    cause.message?.contains(marker, ignoreCase = true) == true
-                }
-        }
-
-/**
- * A transport failure from a Response API stream. The output marker protects callers from
- * replaying a request after text or a tool call has already reached the conversation.
- */
-internal class ResponseStreamFailureException(
-    val receivedMeaningfulOutput: Boolean,
-    message: String,
-    cause: Throwable? = null,
-) : IOException(message, cause)
-
-/**
- * A provider-side Response API error delivered as an SSE event. These errors are already a
- * complete business response, so replaying the exact same request is both noisy and harmful
- * (a context-length error, for example, can never succeed without changing the input).
- */
-class ResponseStreamErrorException(
-    val code: String?,
-    message: String,
-    cause: Throwable? = null,
-) : IOException(message, cause)
-
-private fun JsonObject.responseErrorObject(): JsonObject? =
-    this["error"]?.jsonObject
-        ?: this["response"]?.jsonObject?.get("error")?.jsonObject
-
-private fun JsonObject.responseErrorText(name: String): String? = runCatching {
-    this[name]?.jsonPrimitive?.contentOrNull
-        ?: this["response"]?.jsonObject?.get(name)?.jsonPrimitive?.contentOrNull
-        ?: this.responseErrorObject()?.get(name)?.jsonPrimitive?.contentOrNull
-}.getOrNull()?.takeIf { it.isNotBlank() }
-
-/** Convert `error`/`response.failed` SSE payloads into a useful, non-retryable exception. */
-internal fun parseResponseStreamError(
-    payload: JsonObject,
-    eventType: String?,
-): ResponseStreamErrorException {
-    val code = payload.responseErrorText("code")
-    val message = runCatching {
-        val error = payload["error"] ?: payload["response"]?.jsonObject?.get("error")
-        error?.parseErrorDetail()?.message
-    }.getOrNull()?.takeIf { it.isNotBlank() }
-        ?: payload.responseErrorText("message")
-        ?: code
-        ?: "unknown provider error"
-    val eventLabel = eventType?.takeIf { it.isNotBlank() } ?: "error"
-    val detail = buildString {
-        append("Response API $eventLabel")
-        if (code != null && !message.contains(code, ignoreCase = true)) {
-            append(" [$code]")
-        }
-        append(": ")
-        append(message)
-    }
-    return ResponseStreamErrorException(code = code, message = detail)
-}
-
-internal fun shouldRetryResponseStream(
-    failure: Throwable,
-    retryAttempt: Long,
-    maxRetries: Int,
-): Boolean {
-    if (retryAttempt >= maxRetries.coerceAtLeast(0).toLong()) return false
-    if (failure is ResponseStreamErrorException) return false
-    // Some gateways return the context error as a non-2xx response body instead of an SSE
-    // event. Preserve the error for ChatService's compaction path and never replay it blindly.
-    if (generateSequence(failure) { it.cause }.take(8).any { cause ->
-            val text = (cause.message.orEmpty() + " " + cause.toString())
-                .lowercase()
-                .replace('_', ' ')
-            "context length exceeded" in text ||
-                "context_length_exceeded" in text ||
-                "maximum context length" in text
-        }) {
-        return false
-    }
-    if ((failure as? ResponseStreamFailureException)?.receivedMeaningfulOutput == true) {
-        return false
-    }
-    // Response API can surface HTTP, decoding, callback, and other provider failures using
-    // different exception types. Retry every failure except cancellation requested by the user
-    // (or cancellation propagated from the parent coroutine).
-    return !isCancellationFailure(failure)
-}
-
-// Same wording ChatCompletionsAPI uses when downgrading an image to text for a
-// model without image input support; reused here for consistency.
-private const val IMAGE_UNSUPPORTED_PLACEHOLDER =
-    "[Image output omitted: current model does not support image input]"
 
 /**
  * Responses API 请求的目标：发往哪里、怎么鉴权，以及该网关对请求体的特殊要求（[capabilities]）。
@@ -244,9 +134,7 @@ class ResponseAPI(
             .addHeader("Content-Type", "application/json")
             .build()
 
-        if (Logging.isDebugLoggingEnabled()) {
-            logRequestBody(TAG, "generateText") { json.encodeToString(redactSecrets(requestBody)) }
-        }
+        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
@@ -255,7 +143,7 @@ class ResponseAPI(
             }
 
             val bodyStr = response.body.string()
-            Log.i(TAG, "generateText: $bodyStr")
+            logResponseContent(TAG) { "generateText: $bodyStr" }
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             parseResponseOutput(bodyJson)
         }
@@ -278,13 +166,7 @@ class ResponseAPI(
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .build()
 
-        if (Logging.isDebugLoggingEnabled()) {
-            logRequestBody(TAG, "streamText") { json.encodeToString(redactSecrets(requestBody)) }
-        }
-
-        val completionReceived = AtomicBoolean(false)
-        val canceledByCollector = AtomicBoolean(false)
-        val receivedMeaningfulOutput = AtomicBoolean(false)
+        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         val decoder = ResponseApiStreamDecoder()
 
@@ -303,134 +185,52 @@ class ResponseAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $id/$type $data")
-                if (data.trim() == "[DONE]") {
-                    try {
-                        sendChunks(decoder.accept(SseEvent(id = id, event = type, data = data)).chunks)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "onEvent: failed to finish decoder for [DONE]", e)
-                    }
-                    completionReceived.set(true)
-                    close()
-                    return
-                }
-                // A business error is already a complete response from the provider (context
-                // length, moderation refusal, etc.) - classify it before handing the raw event
-                // to the decoder so it surfaces as a non-retryable ResponseStreamErrorException
-                // instead of a generic decode failure.
-                val json = runCatching {
-                    json.parseToJsonElement(data).jsonObject
-                }.getOrElse { error ->
-                    close(
-                        ResponseStreamFailureException(
-                            receivedMeaningfulOutput = receivedMeaningfulOutput.get(),
-                            message = "Response stream contained invalid JSON: ${error.message.orEmpty()}",
-                            cause = error,
-                        )
-                    )
-                    return
-                }
-                val eventType = json["type"]?.jsonPrimitive?.contentOrNull ?: type
-                if (eventType == "error" || eventType == "response.failed") {
-                    close(parseResponseStreamError(json, eventType))
-                    return
-                }
+                logResponseContent(TAG) { "onEvent: $id/$type $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
-                    if (result.chunks.any { it !is StreamChunk.Usage && it !is StreamChunk.Finish }) {
-                        receivedMeaningfulOutput.set(true)
-                    }
                     sendChunks(result.chunks)
-                    if (result.completed) {
-                        completionReceived.set(true)
-                        close()
-                    }
+                    if (result.completed) close()
                 } catch (e: Throwable) {
-                    close(
-                        ResponseStreamFailureException(
-                            receivedMeaningfulOutput = receivedMeaningfulOutput.get(),
-                            message = "Failed to decode stream event: ${e.message.orEmpty()}",
-                            cause = e,
-                        )
-                    )
+                    close(e)
                 }
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
-                if (canceledByCollector.get() || completionReceived.get()) return
+                var exception = t
 
-                var exception: Throwable = t ?: IOException(
-                    "Response stream failed${response?.code?.let { " (HTTP $it)" }.orEmpty()}"
-                )
-
-                Log.w(TAG, "onFailure: ${t?.javaClass?.name} ${t?.message} / $response", t)
+                t?.printStackTrace()
+                println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
 
                 val bodyRaw = response?.body?.stringSafe()
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        Log.d(TAG, "onFailure: error body $bodyElement")
-                        val detail = bodyElement.parseErrorDetail()
-                        val code = (bodyElement as? JsonObject)?.responseErrorText("code")
-                        exception = if (code != null && !detail.message.orEmpty().contains(code, ignoreCase = true)) {
-                            IOException("$code: ${detail.message.orEmpty()}", detail)
-                        } else {
-                            detail
-                        }
+                        logResponseContent(TAG) { "onFailure: $bodyElement" }
+                        exception = bodyElement.parseErrorDetail()
                         Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw", e)
+                    Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                    e.printStackTrace()
+                } finally {
+                    close(exception)
                 }
-                if (receivedMeaningfulOutput.get()) {
-                    exception = ResponseStreamFailureException(
-                        receivedMeaningfulOutput = true,
-                        message = "Response stream failed after partial output: ${exception.message.orEmpty()}",
-                        cause = exception,
-                    )
-                }
-                close(exception)
             }
 
             override fun onClosed(eventSource: EventSource) {
-                if (canceledByCollector.get() || completionReceived.get()) {
-                    sendChunks(decoder.onClosed())
-                    close()
-                    return
-                }
-                close(
-                    ResponseStreamFailureException(
-                        receivedMeaningfulOutput = receivedMeaningfulOutput.get(),
-                        message = if (receivedMeaningfulOutput.get()) {
-                            "Response stream closed before completion after partial output"
-                        } else {
-                            "Response stream closed unexpectedly before response.completed or [DONE]"
-                        },
-                    )
-                )
+                sendChunks(decoder.onClosed())
+                close()
             }
         }
 
         val eventSource = client.newEventSource(request, listener)
 
         awaitClose {
-            canceledByCollector.set(true)
+            println("[awaitClose] 关闭eventSource ")
             eventSource.cancel()
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
-
-    fun createRequestBody(
-        providerSetting: ProviderSetting.OpenAI,
-        messages: List<UIMessage>,
-        params: TextGenerationParams,
-        stream: Boolean
-    ): JsonObject = buildRequestBody(
-        capabilities = resolveResponseProviderCapabilities(providerSetting.baseUrl.toHttpUrl().host),
-        messages = messages,
-        params = params,
-        stream = stream,
-    )
 
     internal fun buildRequestBody(
         capabilities: ResponseProviderCapabilities,
@@ -465,8 +265,7 @@ class ResponseAPI(
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages, supportInputModalities = params.model.inputModalities)
-                    .forEach { add(it) }
+                buildMessages(messages).forEach { add(it) }
             }
 
             // reasoning
@@ -538,10 +337,7 @@ class ResponseAPI(
         }.mergeCustomBody(params.customBody)
     }
 
-    fun buildMessages(
-        messages: List<UIMessage>,
-        supportInputModalities: List<Modality> = listOf(Modality.TEXT, Modality.IMAGE),
-    ) = buildJsonArray {
+    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
         messages
             .filter { message ->
                 message.role != MessageRole.SYSTEM && (
@@ -553,14 +349,14 @@ class ResponseAPI(
             }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message, supportInputModalities)
+                    addAssistantItems(message)
                 } else {
-                    addUserItems(message, supportInputModalities)
+                    addUserItems(message)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, supportInputModalities: List<Modality>) {
+    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
 
@@ -578,7 +374,7 @@ class ResponseAPI(
                                 }
                                 // 先输出累积的文本/图片内容
                                 if (contentBuffer.isNotEmpty()) {
-                                    addContentItem(MessageRole.ASSISTANT, contentBuffer, supportInputModalities)
+                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
                                     contentBuffer.clear()
                                 }
                                 // 输出 reasoning item
@@ -625,10 +421,10 @@ class ResponseAPI(
 
                             is UIMessagePart.Image -> {
                                 if (contentBuffer.isNotEmpty()) {
-                                    addContentItem(MessageRole.ASSISTANT, contentBuffer, supportInputModalities)
+                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
                                     contentBuffer.clear()
                                 }
-                                addContentItem(MessageRole.USER, listOf(part), supportInputModalities)
+                                addContentItem(MessageRole.USER, listOf(part))
                             }
 
                             is UIMessagePart.Text -> {
@@ -637,7 +433,7 @@ class ResponseAPI(
 
                             is UIMessagePart.ServerTool -> {
                                 if (contentBuffer.isNotEmpty()) {
-                                    addContentItem(MessageRole.ASSISTANT, contentBuffer, supportInputModalities)
+                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
                                     contentBuffer.clear()
                                 }
                                 addServerToolItem(part)
@@ -651,7 +447,7 @@ class ResponseAPI(
                 is PartGroup.Tools -> {
                     // 先输出累积的内容
                     if (contentBuffer.isNotEmpty()) {
-                        addContentItem(MessageRole.ASSISTANT, contentBuffer, supportInputModalities)
+                        addContentItem(MessageRole.ASSISTANT, contentBuffer)
                         contentBuffer.clear()
                     }
 
@@ -670,8 +466,7 @@ class ResponseAPI(
                             put("type", "function_call_output")
                             put("call_id", tool.toolCallId)
                             val hasImage = tool.output.any { it is UIMessagePart.Image }
-                            val supportsImageInput = Modality.IMAGE in supportInputModalities
-                            if (hasImage && supportsImageInput) {
+                            if (hasImage) {
                                 putJsonArray("output") {
                                     tool.output.forEach { part ->
                                         when (part) {
@@ -693,21 +488,6 @@ class ResponseAPI(
                                         }
                                     }
                                 }
-                            } else if (hasImage) {
-                                // Text-only model: fold the image(s) into the placeholder
-                                // text, mirroring ChatCompletionsAPI's toToolResultContent,
-                                // so the model still sees that a tool produced an image
-                                // without leaking image data it can't accept.
-                                put(
-                                    "output",
-                                    tool.output.mapNotNull { part ->
-                                        when (part) {
-                                            is UIMessagePart.Text -> part.text
-                                            is UIMessagePart.Image -> IMAGE_UNSUPPORTED_PLACEHOLDER
-                                            else -> null
-                                        }
-                                    }.joinToString("\n")
-                                )
                             } else {
                                 put(
                                     "output",
@@ -716,11 +496,6 @@ class ResponseAPI(
                                 )
                             }
                         })
-                        // No image lift here (issue #104): the Responses API allows
-                        // input_image parts inline inside function_call_output.output
-                        // above, which is in-spec, so a tool-returned image is already
-                        // visible to the model without a follow-up user item that would
-                        // otherwise separate one tool call's output from the next.
                     }
                 }
             }
@@ -728,7 +503,7 @@ class ResponseAPI(
 
         // 输出剩余内容
         if (contentBuffer.isNotEmpty()) {
-            addContentItem(MessageRole.ASSISTANT, contentBuffer, supportInputModalities)
+            addContentItem(MessageRole.ASSISTANT, contentBuffer)
         }
     }
 
@@ -760,18 +535,14 @@ class ResponseAPI(
         })
     }
 
-    private fun JsonArrayBuilder.addUserItems(message: UIMessage, supportInputModalities: List<Modality>) {
+    private fun JsonArrayBuilder.addUserItems(message: UIMessage) {
         val contentParts = message.parts.filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
         if (contentParts.isNotEmpty()) {
-            addContentItem(message.role, contentParts, supportInputModalities)
+            addContentItem(message.role, contentParts)
         }
     }
 
-    private fun JsonArrayBuilder.addContentItem(
-        role: MessageRole,
-        parts: List<UIMessagePart>,
-        supportInputModalities: List<Modality>,
-    ) {
+    private fun JsonArrayBuilder.addContentItem(role: MessageRole, parts: List<UIMessagePart>) {
         if (parts.isEmpty()) return
 
         add(buildJsonObject {
@@ -792,18 +563,13 @@ class ResponseAPI(
 
                             is UIMessagePart.Image -> {
                                 add(buildJsonObject {
-                                    if (Modality.IMAGE !in supportInputModalities) {
+                                    part.encodeBase64().onSuccess { encodedImage ->
+                                        put("type", "input_image")
+                                        put("image_url", encodedImage.base64)
+                                    }.onFailure {
+                                        it.printStackTrace()
                                         put("type", "input_text")
-                                        put("text", IMAGE_UNSUPPORTED_PLACEHOLDER)
-                                    } else {
-                                        part.encodeBase64().onSuccess { encodedImage ->
-                                            put("type", "input_image")
-                                            put("image_url", encodedImage.base64)
-                                        }.onFailure {
-                                            Log.w(TAG, "failed to encode image to base64", it)
-                                            put("type", "input_text")
-                                            put("text", "Error: Failed to encode image to base64")
-                                        }
+                                        put("text", "Error: Failed to encode image to base64")
                                     }
                                 })
                             }
@@ -817,7 +583,6 @@ class ResponseAPI(
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
-        println(jsonObject)
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
 

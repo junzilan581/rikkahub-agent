@@ -15,162 +15,70 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.QuotaQuery
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
+import me.rerere.rikkahub.utils.base64Decode
 import kotlin.uuid.Uuid
 
 val DEFAULT_AUTO_MODEL_ID = Uuid.parse("b7055fb4-39f9-4042-a88a-0d80ed76cf08")
-val DEFAULT_CODEX_PROVIDER_ID = Uuid.parse("7ce7e322-b995-4b0c-9d48-42e08dcfcdda")
-val DEFAULT_GROK_PROVIDER_ID = Uuid.parse("8f3e1d20-4b6a-4c9e-a1f2-9d5c7e0b3a44")
-val DEFAULT_GEMINI_OAUTH_PROVIDER_ID = Uuid.parse("2b6c1f84-73ad-4e35-b0c7-1a9e4d5f8c21")
 
 /** 内置 DeepSeek 提供商，快速入门页的迁移流程会直接跳到它 */
 val DEEPSEEK_PROVIDER_ID = Uuid.parse("f099ad5b-ef03-446d-8e78-7e36787f780b")
 
+/** Sean AI 内置提供商，推荐列表里也用同一个 id */
+val SEAN_AI_PROVIDER_ID = Uuid.parse("d8a0f36a-4b57-4d6d-9952-cf63bd2fc4e7")
+
+/** Sean AI 官方提供的公开体验 Key，网关侧做了免费限额，不支持余额查询 */
+internal val SEAN_AI_TRIAL_API_KEY = "c2stTmpNTnk1RUtLZFNTWWxNR05hSFhKN1NjczJmZDRLUEREYURmaHpjcmVDa0RhYW5J".base64Decode()
+
+/** Sean AI 预置模型，按官方给的顺序排列 */
+internal val SEAN_AI_MODELS = listOf(
+    Model(
+        id = Uuid.parse("cf44fe16-8dd3-4eef-9f8a-f5d1dd6dfa85"),
+        modelId = "gemini-3.1-pro",
+        displayName = "Gemini 3.1 Pro",
+        inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+    Model(
+        id = Uuid.parse("198ce89f-3ced-46e5-be84-0ad011081a9c"),
+        modelId = "deepseek-v4.1-flash",
+        displayName = "DeepSeek V4.1 Flash",
+        inputModalities = listOf(Modality.TEXT),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL),
+    ),
+    Model(
+        id = Uuid.parse("76744412-36ac-48a8-9f8c-1c4998ecfe58"),
+        modelId = "deepseek-v4-pro",
+        displayName = "DeepSeek V4 Pro",
+        inputModalities = listOf(Modality.TEXT),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+    Model(
+        id = Uuid.parse("3599ef7a-3e13-4950-aee3-974c1940cf63"),
+        modelId = "入梦 Flash",
+        displayName = "入梦 Flash",
+        inputModalities = listOf(Modality.TEXT, Modality.IMAGE),
+        outputModalities = listOf(Modality.TEXT),
+        abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
+    ),
+)
+
 val DEFAULT_PROVIDERS = listOf(
-    ProviderSetting.AICore(
-        // On-device provider sits at the top of the list so the agent's primary surface for
-        // privacy-conscious / offline use is the first thing users see.
-        //
-        // OFF by default. The vast majority of users don't have a Pixel 8/9/10 with the
-        // AICore beta enrolled, and an enabled-but-broken provider at the top of the list
-        // is more confusing than a disabled-but-discoverable one. AICore-eligible users
-        // flip a single toggle on the provider card to turn it on. Existing users who
-        // already had it enabled keep their choice — PreferencesStore's merge only copies
-        // builtIn/description/shortDescription back from the defaults, not enabled.
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text("Runs Gemini Nano on-device through Android AICore. Off by default — flip the switch to enable. Requires AICore beta on a supported Pixel device.")
-        },
-        shortDescription = {
-            Text("On-device — no API key, no network")
-        },
-    ),
-    ProviderSetting.LiteRtLocal(
-        // LiteRT-LM on-device provider. Disabled by default. Settings → Local · LiteRT
-        // shows a curated picker (LiteRtCatalog) with Google AI Edge Gallery's recommended
-        // models — Gemma 4 E2B / Gemma3-1B-IT / Qwen2.5-1.5B / DeepSeek-R1 distill / etc.
-        // — each with the per-model sampler + length defaults Gallery curates for them.
-        // The runtime mirrors Gallery's exact SDK call sequence (engine.initialize() +
-        // maxNumTokens + systemInstruction via ConversationConfig + speculative decoding
-        // probe via Capabilities) so on-device inference behaves the same as Gallery.
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text("Runs .litertlm models on-device via LiteRT-LM. Pick a curated model from Settings → Local · LiteRT (Google AI Edge Gallery's allowlist) — no API key, no network at inference.")
-        },
-        shortDescription = {
-            Text("On-device — LiteRT-LM")
-        },
-    ),
-    ProviderSetting.LlamaCppLocal(
-        // llama.cpp on-device provider. Disabled by default, matching LiteRT above. The
-        // model catalog, settings tile and SAF picker are built in later tasks of the
-        // llama.cpp model-selection plan; for now this only makes the Settings tile exist.
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text("Runs GGUF models on-device via llama.cpp. No API key, no network at inference.")
-        },
-        shortDescription = {
-            Text("On-device - llama.cpp")
-        },
-    ),
-    // All built-in providers ship DISABLED by default. New installs start with zero
-    // network-egress paths so a freshly-installed app can never make an LLM call (or
-    // bill any account) until the user explicitly enables a provider AND adds an API
-    // key. Existing users keep their per-provider enabled state — PreferencesStore's
-    // merge only re-copies builtIn/description/shortDescription back from defaults,
-    // not enabled (same pattern as the AICore default-off comment above).
-    ProviderSetting.OpenAI(
-        id = Uuid.parse("a8d2d463-e8c0-41f2-b89e-f5eb8e716cce"),
-        name = "RikkaHub",
-        baseUrl = "https://api.rikka-ai.com/v1",
-        apiKey = "",
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text(stringResource(R.string.rikkahub_provider_description))
-        },
-        models = listOf(
-            Model(
-                id = DEFAULT_AUTO_MODEL_ID,
-                modelId = "auto",
-                displayName = "Auto",
-                inputModalities = listOf(Modality.TEXT),
-                outputModalities = listOf(Modality.TEXT),
-                abilities = listOf(ModelAbility.TOOL, ModelAbility.REASONING),
-            )
-        )
-    ),
     ProviderSetting.OpenAI(
         id = Uuid.parse("1eeea727-9ee5-4cae-93e6-6fb01a4d051e"),
         name = "OpenAI",
         baseUrl = "https://api.openai.com/v1",
         apiKey = "",
-        enabled = false,
         builtIn = true
-    ),
-    ProviderSetting.Codex(
-        id = DEFAULT_CODEX_PROVIDER_ID,
-        name = "Codex",
-        enabled = false,
-        builtIn = true,
-    ),
-    ProviderSetting.Grok(
-        id = DEFAULT_GROK_PROVIDER_ID,
-        name = "Grok",
-        enabled = false,
-        builtIn = true,
-    ),
-    ProviderSetting.GeminiOAuth(
-        id = DEFAULT_GEMINI_OAUTH_PROVIDER_ID,
-        name = "Gemini OAuth",
-        enabled = false,
-        builtIn = true,
-        shortDescription = {
-            Text(stringResource(R.string.gemini_provider_short_description))
-        },
     ),
     ProviderSetting.Google(
         id = Uuid.parse("6ab18148-c138-4394-a46f-1cd8c8ceaa6d"),
         name = "Gemini",
         apiKey = "",
-        enabled = false,
+        enabled = true,
         builtIn = true
-    ),
-    ProviderSetting.OpenAI(
-        id = Uuid.parse("1b1395ed-b702-4aeb-8bc1-b681c4456953"),
-        name = "AiHubMix",
-        baseUrl = "https://aihubmix.com/v1",
-        apiKey = "",
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text(
-                text = buildAnnotatedString {
-                    append("提供 OpenAI、Claude、Google Gemini 等主流模型的高并发和稳定服务")
-                    appendLine()
-                    append("官网：")
-                    withLink(LinkAnnotation.Url("https://aihubmix.com?aff=pG7r")) {
-                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
-                            append("https://aihubmix.com")
-                        }
-                    }
-                    appendLine()
-                    append("充值: ")
-                    withLink(LinkAnnotation.Url("https://console.aihubmix.com/topup")) {
-                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
-                            append("https://console.aihubmix.com/topup")
-                        }
-                    }
-                }
-            )
-        },
-        shortDescription = {
-            Text(
-                text = "支持gpt, claude, gemini等200+模型"
-            )
-        },
     ),
     ProviderSetting.OpenAI(
         id = Uuid.parse("2a05506f-3a59-450a-a493-33a82bc85a81"),
@@ -203,7 +111,6 @@ val DEFAULT_PROVIDERS = listOf(
         name = "硅基流动",
         baseUrl = "https://api.siliconflow.cn/v1",
         apiKey = "",
-        enabled = false,
         builtIn = true,
         description = {
             MarkdownBlock(
@@ -219,7 +126,6 @@ val DEFAULT_PROVIDERS = listOf(
         name = "DeepSeek",
         baseUrl = "https://api.deepseek.com/v1",
         apiKey = "",
-        enabled = false,
         builtIn = true,
         quotaQuery = QuotaQuery(
             enabled = true,
@@ -245,7 +151,6 @@ val DEFAULT_PROVIDERS = listOf(
         name = "OpenRouter",
         baseUrl = "https://openrouter.ai/api/v1",
         apiKey = "",
-        enabled = false,
         builtIn = true,
         quotaQuery = QuotaQuery(
             enabled = true,
@@ -336,34 +241,6 @@ val DEFAULT_PROVIDERS = listOf(
         useResponseApi = true,
     ),
     ProviderSetting.OpenAI(
-        id = Uuid.parse("aecf04fd-cb5c-4582-aed2-e8bf393923fd"),
-        name = "随想AI网关",
-        baseUrl = "https://sui-xiang.com/v1",
-        apiKey = "",
-        enabled = true,
-        builtIn = true,
-        description = {
-            Text(
-                text = buildAnnotatedString {
-                    append(
-                        "可靠高效的 API 中继服务，提供 Claude、Codex、Gemini 等中继服务。注重隐私·无数据倒卖·无模型掺水，充值额度 1:1，按量付费。多线路冗余、跨区域容灾、自动故障切换，长链路 SSE 不中断。\n"
-                    )
-                    append("官网：")
-                    withLink(LinkAnnotation.Url("https://sui-xiang.com")) {
-                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
-                            append("https://sui-xiang.com")
-                        }
-                    }
-                }
-            )
-        },
-        shortDescription = {
-            Text(
-                text = "Claude、Codex、Gemini 等中继服务，1:1 充值"
-            )
-        },
-    ),
-    ProviderSetting.OpenAI(
         id = Uuid.parse("afbc54ad-807e-4455-9594-7d7a546356ad"),
         name = "MaruCode",
         baseUrl = "https://api.muteki.site/v1",
@@ -418,6 +295,94 @@ val DEFAULT_PROVIDERS = listOf(
             Text("主要为 RP 玩家服务的站点")
         },
     ),
+    ProviderSetting.OpenAI(
+        id = Uuid.parse("66b91691-6ea3-43d5-9cbf-256adf719206"),
+        name = "小力孩文游AI",
+        baseUrl = "https://wen.ygxnhzy.cn/v1",
+        apiKey = "",
+        enabled = true,
+        builtIn = true,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("主打 DeepSeek 系列（v3.2 满血版；v4pro、4.1、1017 全天谷价），为角色扮演与长剧情打造")
+                    appendLine()
+                    append("官网：")
+                    withLink(LinkAnnotation.Url("https://wen.ygxnhzy.cn")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://wen.ygxnhzy.cn")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("主打 DeepSeek 系列，为角色扮演与长剧情打造")
+        },
+    ),
+    ProviderSetting.OpenAI(
+        id = Uuid.parse("228e2443-f3bb-4222-970c-2c800aff514d"),
+        name = "钠API",
+        baseUrl = "https://naapi.cc/v1",
+        apiKey = "",
+        enabled = true,
+        builtIn = true,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("钠API（naapi.cc）是 OpenAI 兼容的 LLM 网关，以优惠价格提供 OpenAI、Anthropic、Google 等 300+ 模型访问")
+                    appendLine()
+                    append("官网：")
+                    withLink(LinkAnnotation.Url("https://naapi.cc/register?aff=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://naapi.cc")
+                        }
+                    }
+                    appendLine()
+                    append("充值：")
+                    withLink(LinkAnnotation.Url("https://naapi.cc/console/topup")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("https://naapi.cc/console/topup")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("OpenAI 兼容网关，优惠价提供 300+ 模型")
+        },
+    ),
+    ProviderSetting.OpenAI(
+        id = SEAN_AI_PROVIDER_ID,
+        name = "Sean AI",
+        baseUrl = "https://api.seanaiai.org/v1",
+        apiKey = SEAN_AI_TRIAL_API_KEY,
+        enabled = true,
+        builtIn = true,
+        models = SEAN_AI_MODELS,
+        description = {
+            Text(
+                text = buildAnnotatedString {
+                    append("免注册打开直接试聊！支持 Gemini、DeepSeek、Claude、入梦等主力模型，包月不限次数畅聊，注册签到还送免费额度。")
+                    appendLine()
+                    withLink(LinkAnnotation.Url("https://go.toter.me/buy?from=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("开通包月无限卡")
+                        }
+                    }
+                    appendLine()
+                    withLink(LinkAnnotation.Url("https://go.toter.me/rikkahub?from=rikkahub")) {
+                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
+                            append("官网 / 免费领额度")
+                        }
+                    }
+                }
+            )
+        },
+        shortDescription = {
+            Text("免注册开箱即聊 · 包月畅聊 Gemini / DeepSeek / Claude / 入梦")
+        },
+    ),
     ProviderSetting.Claude(
         id = Uuid.parse("b4deabea-20fb-4101-a74c-65679c7e4754"),
         name = "MiniMax",
@@ -433,72 +398,10 @@ val DEFAULT_PROVIDERS = listOf(
         apiKey = "",
         enabled = true,
         builtIn = true,
-    ),
-    ProviderSetting.OpenAI(
-        id = Uuid.parse("53027b08-1b58-43d5-90ed-29173203e3d8"),
-        name = "AckAI",
-        baseUrl = "https://ackai.fun/v1",
-        apiKey = "",
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text(
-                text = buildAnnotatedString {
-                    append(
-                        "所有AI大模型全都可以用！无需翻墙！价格是官方5折！\n" +
-                            "官网："
-                    )
-                    withLink(LinkAnnotation.Url("https://ackai.fun/register?aff=jxpP")) {
-                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
-                            append("https://ackai.fun")
-                        }
-                    }
-                }
-            )
-        }
-    ),
-    ProviderSetting.OpenAI(
-        id = Uuid.parse("4da09554-8844-4cc8-a4a9-fe1b2515e91b"),
-        name = "UnifyLLM",
-        baseUrl = "https://apicn.unifyllm.top/v1",
-        apiKey = "",
-        enabled = false,
-        builtIn = true,
-        description = {
-            Text(
-                text = buildAnnotatedString {
-                    append("一站式LLM API中转平台货源站\n官网：")
-                    withLink(LinkAnnotation.Url("https://www.unifyllm.com/")) {
-                        withStyle(SpanStyle(MaterialTheme.colorScheme.primary)) {
-                            append("https://www.unifyllm.com/")
-                        }
-                    }
-                }
-            )
-        }
-    ),
-    // MiniMax via the Anthropic-compatible endpoint. Per Minimax docs the base
-    // URL is https://api.minimax.io/anthropic; the Anthropic SDK appends
-    // /v1/messages, and a probe of /anthropic/messages (no /v1) returns 404
-    // while /anthropic/v1/messages returns the proper Anthropic-style 401, so
-    // /anthropic/v1 is the correct baseUrl for ClaudeProvider's `${baseUrl}/messages`.
-    // Using the Anthropic-compat surface instead of the OpenAI one because tool-
-    // calling reliability is materially better for these models on the Anthropic
-    // shape than on the OpenAI translation layer (per the minimax-m2.7
-    // observations in the Telegram bot path).
-    // Models list left empty to match every other built-in: user picks which
-    // MiniMax model(s) they want via "+ Add new model" rather than us pinning
-    // a curated subset that may go stale as the lineup evolves.
-    // promptCaching defaults true on ProviderSetting.Claude but Minimax docs
-    // make no mention of cache_control support; default off to avoid sending
-    // headers Minimax may reject. User can flip it on if/when they confirm.
-    ProviderSetting.Claude(
-        id = Uuid.parse("b55716c7-e465-4666-a788-4243aab13fb3"),
-        name = "MiniMax",
-        baseUrl = "https://api.minimax.io/anthropic/v1",
-        apiKey = "",
-        enabled = false,
-        builtIn = true,
-        promptCaching = false,
+        quotaQuery = QuotaQuery(
+            enabled = true,
+            url = "{{baseUrl}}/platform/balance",
+            resultPath = "balance_infos[0].total_available",
+        ),
     ),
 )

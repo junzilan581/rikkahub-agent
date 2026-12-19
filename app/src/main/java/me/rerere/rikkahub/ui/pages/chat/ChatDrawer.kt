@@ -25,6 +25,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -42,8 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -99,7 +98,6 @@ import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.utils.navigateToChatPage
 import me.rerere.rikkahub.utils.toDp
 import me.rerere.ui.components.Tooltip
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
@@ -166,8 +164,6 @@ fun ChatDrawerContent(
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var folderToRename by remember { mutableStateOf<Folder?>(null) }
     var folderToDelete by remember { mutableStateOf<Folder?>(null) }
-    // 与顶部标题点击共享，见 ChatDrawerVM.conversationToRename
-    val conversationToRename by drawerVm.conversationToRename.collectAsStateWithLifecycle()
 
     // Menu popup 状态
     var showMenuPopup by remember { mutableStateOf(false) }
@@ -199,7 +195,8 @@ fun ChatDrawerContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (updateChecksEnabled && !BuildConfig.IS_PLAY_STORE) {
-                UpdateCard(vm)
+                val updateState by vm.updateState.collectAsStateWithLifecycle()
+                UpdateCard(updateState)
             }
 
             BackupReminderCard(
@@ -250,7 +247,7 @@ fun ChatDrawerContent(
 
                         Icon(
                             imageVector = HugeIcons.PencilEdit01,
-                            contentDescription = stringResource(R.string.accessibility_edit_nickname),
+                            contentDescription = stringResource(R.string.edit),
                             modifier = Modifier
                                 .onClick {
                                     nicknameEditState.open(settings.displaySetting.userNickname)
@@ -324,8 +321,8 @@ fun ChatDrawerContent(
                 onClick = {
                     navigateToChatPage(navController, it.id)
                 },
-                onRename = {
-                    drawerVm.requestRenameConversation(it)
+                onRegenerateTitle = {
+                    vm.generateTitle(it, true)
                 },
                 onDelete = {
                     scope.launch {
@@ -388,18 +385,31 @@ fun ChatDrawerContent(
                     .padding(horizontal = 8.dp)
             ) {
                 DrawerAction(
-                    icon = { Icon(HugeIcons.LookTop, null) },
-                    label = { Text(stringResource(R.string.assistant_page_title)) },
-                    contentDescription = stringResource(R.string.assistant_page_title),
-                    onClick = { navController.navigate(Screen.Assistant) },
+                    icon = {
+                        Icon(
+                            imageVector = HugeIcons.LookTop,
+                            contentDescription = stringResource(R.string.assistant_page_title)
+                        )
+                    },
+                    label = {
+                        Text(stringResource(R.string.assistant_page_title))
+                    },
+                    onClick = {
+                        navController.navigate(Screen.Assistant)
+                    },
                 )
 
                 Box {
                     DrawerAction(
-                        icon = { Icon(HugeIcons.Sparkles, null) },
-                        label = { Text(stringResource(R.string.menu)) },
-                        contentDescription = stringResource(R.string.menu),
-                        onClick = { showMenuPopup = true },
+                        icon = {
+                            Icon(HugeIcons.Sparkles, null)
+                        },
+                        label = {
+                            Text(stringResource(R.string.menu))
+                        },
+                        onClick = {
+                            showMenuPopup = true
+                        },
                     )
                     DropdownMenu(
                         expanded = showMenuPopup,
@@ -417,26 +427,39 @@ fun ChatDrawerContent(
                 }
 
                 DrawerAction(
-                    icon = { Icon(HugeIcons.InLove, null) },
-                    label = { Text(stringResource(R.string.favorite_page_title)) },
-                    contentDescription = stringResource(R.string.favorite_page_title),
-                    onClick = { navController.navigate(Screen.Favorite) },
+                    icon = {
+                        Icon(HugeIcons.InLove, stringResource(R.string.favorite_page_title))
+                    },
+                    label = {
+                        Text(stringResource(R.string.favorite_page_title))
+                    },
+                    onClick = {
+                        navController.navigate(Screen.Favorite)
+                    },
                 )
 
                 DrawerAction(
-                    icon = { Icon(HugeIcons.ChartColumn, null) },
-                    label = { Text(stringResource(R.string.chat_drawer_statistics)) },
-                    contentDescription = stringResource(R.string.chat_drawer_statistics),
-                    onClick = { navController.navigate(Screen.Stats) },
+                    icon = {
+                        Icon(HugeIcons.ChartColumn, "统计数据")
+                    },
+                    label = {
+                        Text("统计数据")
+                    },
+                    onClick = {
+                        navController.navigate(Screen.Stats)
+                    },
                 )
 
                 Spacer(Modifier.weight(1f))
 
                 DrawerAction(
-                    icon = { Icon(HugeIcons.Settings03, null) },
+                    icon = {
+                        Icon(HugeIcons.Settings03, null)
+                    },
                     label = { Text(stringResource(R.string.settings)) },
-                    contentDescription = stringResource(R.string.settings),
-                    onClick = { navController.navigate(Screen.Setting) },
+                    onClick = {
+                        navController.navigate(Screen.Setting)
+                    },
                 )
             }
         }
@@ -494,7 +517,7 @@ fun ChatDrawerContent(
                 }
             }
         }
-        GlassModalBottomSheet(
+        ModalBottomSheet(
             onDismissRequest = {
                 showMoveToFolderSheet = false
                 conversationToMoveFolder = null
@@ -543,8 +566,7 @@ fun ChatDrawerContent(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    // key: состояние строки (ripple, меню) должно быть привязано к папке, а не к индексу
-                    items(folders, key = { it.id }) { folder ->
+                    items(folders) { folder ->
                         val isCurrent = folder.id == conversationToMoveFolder?.folderId
                         Surface(
                             onClick = { doMove(folder.id) },
@@ -642,48 +664,6 @@ fun ChatDrawerContent(
         )
     }
 
-    // 重命名会话对话框（顶部标题点击与本抽屉的 Rename 菜单项共享同一个目标状态）
-    conversationToRename?.let { conversation ->
-        var title by remember(conversation.id) { mutableStateOf(conversation.title) }
-        AlertDialog(
-            onDismissRequest = { drawerVm.dismissRenameConversation() },
-            title = { Text(stringResource(R.string.chat_page_rename_chat)) },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                    TextButton(
-                        onClick = {
-                            vm.generateTitle(conversation, true)
-                            drawerVm.dismissRenameConversation()
-                        }
-                    ) {
-                        Text(stringResource(R.string.chat_page_regenerate_title))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        drawerVm.renameConversation(conversation.id, title)
-                    },
-                    enabled = title.isNotBlank()
-                ) { Text(stringResource(R.string.chat_page_save)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { drawerVm.dismissRenameConversation() }) {
-                    Text(stringResource(R.string.chat_page_cancel))
-                }
-            }
-        )
-    }
-
     // 删除文件夹确认
     folderToDelete?.let { folder ->
         AlertDialog(
@@ -712,7 +692,7 @@ fun ChatDrawerContent(
 
     // 移动到助手 Bottom Sheet
     if (showMoveToAssistantSheet) {
-        GlassModalBottomSheet(
+        ModalBottomSheet(
             onDismissRequest = {
                 showMoveToAssistantSheet = false
                 conversationToMove = null
@@ -735,7 +715,7 @@ fun ChatDrawerContent(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(settings.assistants, key = { it.id }) { assistant ->
+                    items(settings.assistants) { assistant ->
                         AssistantItem(
                             assistant = assistant,
                             isCurrentAssistant = assistant.id == conversationToMove?.assistantId,
@@ -878,16 +858,11 @@ private fun DrawerAction(
     modifier: Modifier = Modifier,
     icon: @Composable () -> Unit,
     label: @Composable () -> Unit,
-    contentDescription: String? = null,
     onClick: () -> Unit,
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.semantics(mergeDescendants = true) {
-            if (contentDescription != null) {
-                this.contentDescription = contentDescription
-            }
-        },
+        modifier = modifier,
         color = MaterialTheme.colorScheme.primaryContainer,
         shape = CircleShape,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -931,7 +906,7 @@ private fun FolderBar(
                 onLongClick = {},
             )
         }
-        items(folders, key = { it.id }) { folder ->
+        items(folders) { folder ->
             var menuExpanded by remember { mutableStateOf(false) }
             Box {
                 FolderChip(

@@ -7,21 +7,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,7 +30,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +37,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -54,12 +47,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.common.http.jsonObjectOrNull
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.BubbleChatQuestion
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Notification01
-import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
@@ -70,68 +61,52 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIContext
 import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
-import me.rerere.ui.components.DotLoading
-import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.ai.ui.ServerToolStatus
+import kotlinx.serialization.json.JsonNull
+import me.rerere.common.http.jsonObjectOrNull
+import me.rerere.hugeicons.stroke.AlertCircle
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
+import me.rerere.rikkahub.ui.components.ui.StepContentBlock
+import me.rerere.rikkahub.ui.components.ui.stepIconTint
+import me.rerere.rikkahub.ui.components.ui.stepLabelColor
+import me.rerere.rikkahub.ui.components.ui.stepLabelMaxLines
+import me.rerere.rikkahub.ui.components.ui.stepLabelTextStyle
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.utils.JsonInstant
-import me.rerere.rikkahub.utils.jsonPrimitiveOrNull
+import me.rerere.ui.components.DotLoading
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.DurationUnit
 
-// Per-tool icon/title/summary/preview rendering now lives in ToolUIRegistry
-// (see message/tools/BuiltinToolUIs.kt). This file only keeps the cross-cutting
-// approval-card UI and the interactive ask_user flow, plus the small JSON helper
-// they rely on.
-private fun JsonElement?.getStringContent(key: String): String? =
-    this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.contentOrNull
-
-
 @Composable
 fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool) {
     val loading = !tool.isFinished
+    val failed = tool.status == ServerToolStatus.FAILED
     ChainOfThoughtStep(
         icon = {
             if (loading) {
                 DotLoading(size = 10.dp)
             } else {
                 Icon(
-                    imageVector = HugeIcons.Tools,
+                    imageVector = if (failed && style == ChainOfThoughtStyle.TEXT) HugeIcons.AlertCircle else HugeIcons.Tools,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = LocalContentColor.current.copy(alpha = 0.7f),
+                    tint = stepIconTint(failed = failed),
                 )
             }
         },
         label = {
             Text(
                 text = stringResource(R.string.chat_message_tool_call_generic, tool.toolName),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                style = stepLabelTextStyle,
+                color = stepLabelColor(failed = failed),
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = 2,
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
     )
-}
-
-/**
- * Parses a tool's output text as JSON for [ToolUIContext.content]. Returns null both
- * when the tool hasn't executed yet and when the output isn't valid JSON (e.g. a
- * truncation notice - see `maybeTruncateToolOutput`), rather than collapsing a parse
- * failure into an empty [JsonObject]: that used to make bespoke card renderers (e.g.
- * search) read "no results" from a result that was never parsed, showing an empty
- * card instead of falling back to the raw-text preview (#93).
- */
-internal fun parseToolOutputContent(tool: UIMessagePart.Tool): JsonElement? {
-    if (!tool.isExecuted) return null
-    return runCatching {
-        JsonInstant.parseToJsonElement(
-            tool.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-        )
-    }.getOrNull()
 }
 
 /** 发给模型的运行时通知，例如后台命令结束；展开后显示发给模型的原文 */
@@ -143,24 +118,26 @@ fun ChainOfThoughtScope.ChatMessageNoticeStep(notice: UIMessagePart.Notice) {
                 imageVector = HugeIcons.Notification01,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = LocalContentColor.current.copy(alpha = 0.7f),
+                tint = stepIconTint(),
             )
         },
         label = {
             Text(
                 text = notice.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                maxLines = 2,
+                style = stepLabelTextStyle,
+                color = stepLabelColor(),
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         content = {
-            Text(
-                text = notice.text,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            StepContentBlock {
+                Text(
+                    text = notice.text,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         },
     )
 }
@@ -170,13 +147,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     tool: UIMessagePart.Tool,
     loading: Boolean = false,
     assistant: Assistant? = null,
-    // Whether a generation is running anywhere in this conversation, independent of
-    // `loading` (which is already narrowed to false for an executed tool and can't
-    // answer that question - see the rerun-button gate below).
-    generationActive: Boolean = loading,
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, scope: me.rerere.rikkahub.service.ChatService.ApprovalScope, toolName: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onRerunTool: (suspend (toolCallId: String) -> me.rerere.rikkahub.service.ChatService.RerunToolResult)? = null,
 ) {
     // ask_user 是交互式问答流程, 不走注册式渲染框架
     if (tool.toolName == ASK_USER_TOOL_NAME) {
@@ -185,13 +157,24 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     val renderer = remember(tool.toolName) { ToolUIRegistry.resolve(tool.toolName) }
+    val outputJson = remember(tool) {
+        if (tool.isExecuted) {
+            runCatching {
+                JsonInstant.parseToJsonElement(
+                    tool.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
     // 输出不是 JSON (例如超长被截断后只剩文本预览) 时, 定制渲染器读不到任何字段, 详情改用默认渲染展示原文
-    val outputUnparsable = tool.isExecuted && parseToolOutputContent(tool) == null
+    val outputUnparsable = tool.isExecuted && outputJson == null
     val context = remember(tool, loading, assistant) {
         ToolUIContext(
             tool = tool,
             arguments = tool.inputAsJson(),
-            content = parseToolOutputContent(tool),
+            content = if (tool.isExecuted) outputJson ?: JsonObject(emptyMap()) else null,
             loading = loading,
             assistant = assistant,
         )
@@ -199,25 +182,25 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(true) }
+    // 文本样式的步骤内容默认收起
+    var expanded by remember { mutableStateOf(style == ChainOfThoughtStyle.CARD) }
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
+    // 执行出错（含被拒绝）时输出是带 error 字段的 JSON，见 AgentLoop 的 errorOutput
+    val failed = isDenied || outputJson?.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
-    // Text parts nested in tool.output (e.g. run_js's webview payload) that carry
-    // rikkahub.webview metadata never reach the top-level Text rendering branch in
-    // ChatMessage.kt, since tool output is always folded into this step. Surface them
-    // here so skill webview cards (virtual-piano, interactive-map, text-spinner, …) render.
-    val webviewParts = tool.output.filterIsInstance<UIMessagePart.Text>()
-        .filter { it.hasSkillWebviewMeta() }
     val duration = rememberToolDuration(tool, loading)
 
-    // Summary detection is delegated to the registered renderer; image output, webview
-    // cards, and denial reasons are common to all tools.
-    val hasExtraContent = renderer.hasSummary(context) || isDenied || images.isNotEmpty() || webviewParts.isNotEmpty()
+    // 摘要由注册的渲染器决定; 图片输出与拒绝原因为所有工具通用
+    val hasExtraContent = renderer.hasSummary(context) || isDenied || images.isNotEmpty()
+    // 行点击固定用来打开详情，没有地方切换展开，文本样式下普通摘要就一直收起；
+    // 但等待审批（要看清批准的是什么）、被拒绝（拒绝原因）、有图片输出时必须直接显示
+    val alwaysShowContent = isPending || isDenied || images.isNotEmpty()
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
         onExpandedChange = { expanded = it },
+        contentVisible = expanded || alwaysShowContent,
         icon = {
             if (loading) {
                 DotLoading(
@@ -225,186 +208,51 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 )
             } else {
                 Icon(
-                    imageVector = renderer.icon(context),
+                    imageVector = if (failed && style == ChainOfThoughtStyle.TEXT) {
+                        HugeIcons.AlertCircle
+                    } else {
+                        renderer.icon(context)
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = LocalContentColor.current.copy(alpha = 0.7f)
+                    tint = stepIconTint(failed = failed),
                 )
             }
         },
         label = {
             Text(
                 text = renderer.title(context),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                style = stepLabelTextStyle,
+                color = stepLabelColor(failed = failed),
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = 2,
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         extra = if (isPending && onToolApproval != null) {
             {
-                // Per-row in-flight flag to debounce double-taps. Without this, two rapid
-                // clicks on Approve fire handleToolApproval twice — the second cancel()s
-                // the first's resume coroutine mid-flight, wastes the in-flight gen step,
-                // and can race the persisted state mutation. Keyed on toolCallId so a
-                // recomposition for a different tool doesn't carry the flag.
-                var inFlight by remember(tool.toolCallId) { mutableStateOf(false) }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // schedule_job is the one approval that AUTHORISES future autonomous
-                    // execution, not just one tool. Surface the consequence here so the
-                    // user knows what they're approving — every tool the cron prompt
-                    // invokes will run without prompts. (HARDLINE blocks still apply.)
-                    if (tool.toolName == "schedule_job") {
-                        Text(
-                            text = stringResource(R.string.chat_message_tool_schedule_job_warning),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = { showDenyDialog = true },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Cancel01,
+                            contentDescription = stringResource(R.string.chat_message_tool_deny),
+                            modifier = Modifier.size(14.dp)
                         )
-                        // Surface mode-specific detail so the user sees WHAT will run.
-                        val jobInput = tool.inputAsJson()
-                        val mode = jobInput.getStringContent("mode")
-                        if (mode == "direct") {
-                            val actions = runCatching {
-                                (jobInput as? JsonObject)?.get("actions")
-                                    ?.jsonArray
-                            }.getOrNull()
-                            if (actions != null) {
-                                Column {
-                                    actions.forEachIndexed { i, el ->
-                                        val obj = el as? JsonObject
-                                        val toolName = obj?.get("tool")?.jsonPrimitive?.contentOrNull ?: "?"
-                                        val args = obj?.get("args")?.toString().orEmpty()
-                                        val truncatedArgs = if (args.length > 120) args.take(120) + "…" else args
-                                        Text(
-                                            text = "  ${i + 1}. $toolName $truncatedArgs",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (mode == "llm") {
-                            val prompt = jobInput.getStringContent("prompt").orEmpty()
-                            if (prompt.isNotEmpty()) {
-                                val truncatedPrompt = if (prompt.length > 200) prompt.take(200) + "…" else prompt
-                                Text(
-                                    text = truncatedPrompt,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
                     }
-                    // MCP control tools: render args via the redacting helper so headers
-                    // like Authorization / X-Api-Key never appear plainly in the approval
-                    // card. Generic args display would leak them (audit finding).
-                    if (tool.toolName.startsWith("mcp_")) {
-                        val mcpRendered = runCatching {
-                            (tool.inputAsJson() as? JsonObject)?.let {
-                                me.rerere.rikkahub.data.ai.mcp.control.McpApprovalRenderer
-                                    .render(tool.toolName, it)
-                            }
-                        }.getOrNull()
-                        if (!mcpRendered.isNullOrBlank()) {
-                            Text(
-                                text = mcpRendered,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    // Workflow_* mutators: human-readable approval body ("Create workflow X /
-                    // When: WiFi connects to HomeWiFi / Do: 1. ssh_exec_saved(host=home) / …").
-                    // Action arg values whose key is in the secret-redaction list are masked.
-                    if (me.rerere.rikkahub.workflow.tools.WorkflowApprovalRenderer.isWorkflowTool(tool.toolName)
-                        && tool.toolName !in setOf("workflow_list", "workflow_get")) {
-                        val workflowRendered = runCatching {
-                            me.rerere.rikkahub.workflow.tools.WorkflowApprovalRenderer
-                                .renderPlain(tool.toolName, tool.input.ifBlank { "{}" })
-                        }.getOrNull()
-                        if (!workflowRendered.isNullOrBlank()) {
-                            Text(
-                                text = workflowRendered,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    // Four-button row: Allow / Always Allow / Allow for this chat / Deny.
-                    // Order matches the Telegram inline-keyboard layout so the user sees the
-                    // same mental model on both surfaces.
-                    // Tools listed in ToolApprovalDefaults.NO_ALWAYS_ALLOW (e.g. mcp_add /
-                    // mcp_update — adding an MCP server is a privilege-escalation surface)
-                    // drop the Always-Allow button so each call requires fresh confirmation.
-                    val allowAlwaysButton = me.rerere.rikkahub.data.ai.tools.ToolApprovalDefaults
-                        .allowsAlwaysAllow(tool.toolName)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalIconButton(
-                            onClick = {
-                                if (inFlight) return@FilledTonalIconButton
-                                inFlight = true
-                                onToolApproval(
-                                    tool.toolCallId, true, "",
-                                    me.rerere.rikkahub.service.ChatService.ApprovalScope.Once,
-                                    tool.toolName,
-                                )
-                            },
-                            enabled = !inFlight,
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = HugeIcons.Tick01,
-                                contentDescription = stringResource(R.string.chat_message_tool_approve),
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        if (allowAlwaysButton) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    if (inFlight) return@FilledTonalIconButton
-                                    inFlight = true
-                                    onToolApproval(
-                                        tool.toolCallId, true, "",
-                                        me.rerere.rikkahub.service.ChatService.ApprovalScope.Always,
-                                        tool.toolName,
-                                    )
-                                },
-                                enabled = !inFlight,
-                                modifier = Modifier.size(28.dp),
-                            ) {
-                                Text("∞", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        FilledTonalIconButton(
-                            onClick = {
-                                if (inFlight) return@FilledTonalIconButton
-                                inFlight = true
-                                onToolApproval(
-                                    tool.toolCallId, true, "",
-                                    me.rerere.rikkahub.service.ChatService.ApprovalScope.ChatScope,
-                                    tool.toolName,
-                                )
-                            },
-                            enabled = !inFlight,
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Text("💬", style = MaterialTheme.typography.labelSmall)
-                        }
-                        FilledTonalIconButton(
-                            onClick = {
-                                if (inFlight) return@FilledTonalIconButton
-                                showDenyDialog = true
-                            },
-                            enabled = !inFlight,
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Icon(
-                                imageVector = HugeIcons.Cancel01,
-                                contentDescription = stringResource(R.string.chat_message_tool_deny),
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
+                    FilledTonalIconButton(
+                        onClick = { onToolApproval(tool.toolCallId, true, "") },
+                        modifier = Modifier.size(28.dp),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.Tick01,
+                            contentDescription = stringResource(R.string.chat_message_tool_approve),
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             }
@@ -413,31 +261,24 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 Text(
                     text = duration.toString(DurationUnit.SECONDS, 1),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary,
+                    color = stepLabelColor(),
                     modifier = Modifier.shimmer(isLoading = loading),
                 )
             }
         } else {
             null
         },
-        // Always clickable: upstream now lets the details sheet open before the tool
-        // finishes, which also covers the #93 case (a parse failure leaves
-        // context.content null even though the tool executed and has raw text worth
-        // showing in the preview sheet).
         onClick = { showResult = true },
         content = if (hasExtraContent) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     renderer.Summary(context)
-                    webviewParts.forEach { webviewPart ->
-                        SkillWebviewCardOrNull(part = webviewPart)
-                    }
                     if (images.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.wrapContentWidth(),
                         ) {
-                            items(images, key = { it.url }) { image ->
+                            items(images) { image ->
                                 ZoomableAsyncImage(
                                     model = image.url,
                                     contentDescription = null,
@@ -469,111 +310,26 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             onDismiss = { showDenyDialog = false },
             onConfirm = { reason ->
                 showDenyDialog = false
-                onToolApproval(
-                    tool.toolCallId, false, reason,
-                    me.rerere.rikkahub.service.ChatService.ApprovalScope.Once,
-                    tool.toolName,
-                )
+                onToolApproval(tool.toolCallId, false, reason)
             }
         )
     }
 
     if (showResult) {
-        GlassModalBottomSheet(
+        ModalBottomSheet(
             sheetState = rememberBottomSheetState(
                 initialValue = SheetValue.Hidden,
                 enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
             ),
             onDismissRequest = { showResult = false },
             content = {
-                Column {
-                    if (outputUnparsable) {
-                        DefaultToolPreview(context = context)
-                    } else {
-                        renderer.Preview(
-                            context = context,
-                            onDismissRequest = { showResult = false },
-                        )
-                    }
-                    // Only offer a re-run once the first attempt has produced output, and
-                    // never while a generation is in flight for this message - rerunTool
-                    // itself refuses that case, but hiding the button keeps a click from
-                    // spinning up just to be told no.
-                    if (tool.isExecuted && !generationActive && onRerunTool != null) {
-                        val rerunScope = rememberCoroutineScope()
-                        val toaster = LocalToaster.current
-                        // "context" in this scope is the ToolUIContext passed to renderer.Preview
-                        // above, not an android Context - resolve the failure toast's android
-                        // Context separately.
-                        val androidContext = androidx.compose.ui.platform.LocalContext.current
-                        var rerunInFlight by remember(tool.toolCallId) { mutableStateOf(false) }
-                        // The toast host lives in the activity window, below the sheet's
-                        // own dialog window, so a toast fired while this sheet is open is never
-                        // seen. Surface the failure in-sheet too (toast still fires for the
-                        // moment right after dismissal).
-                        var rerunError by remember(tool.toolCallId) { mutableStateOf<String?>(null) }
-                        // navigationBarsPadding on this wrapper (not just the button) keeps the
-                        // whole action row - button and error text - out of the gesture-nav inset
-                        // band on edge-to-edge devices; without it the row rendered flush against
-                        // the bottom edge and taps landing there never reached the button.
-                        Column(modifier = Modifier.navigationBarsPadding()) {
-                            rerunError?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(
-                                    onClick = {
-                                        if (rerunInFlight) return@TextButton
-                                        rerunInFlight = true
-                                        rerunError = null
-                                        rerunScope.launch {
-                                            val result = onRerunTool(tool.toolCallId)
-                                            rerunInFlight = false
-                                            if (result is me.rerere.rikkahub.service.ChatService.RerunToolResult.Failure) {
-                                                val message = androidContext.getString(
-                                                    R.string.chat_message_tool_rerun_failed,
-                                                    result.message,
-                                                )
-                                                rerunError = message
-                                                toaster.show(
-                                                    message = message,
-                                                    type = ToastType.Error,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    enabled = !rerunInFlight,
-                                ) {
-                                    if (rerunInFlight) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = HugeIcons.Refresh03,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    Text(
-                                        text = stringResource(R.string.chat_message_tool_rerun),
-                                        modifier = Modifier.padding(start = 6.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                if (outputUnparsable) {
+                    DefaultToolPreview(context = context)
+                } else {
+                    renderer.Preview(
+                        context = context,
+                        onDismissRequest = { showResult = false },
+                    )
                 }
             },
         )
@@ -635,7 +391,8 @@ private fun ChainOfThoughtScope.AskUserToolStep(
 
     val firstQuestion = questions.firstOrNull()?.question ?: "..."
 
-    var expanded by remember { mutableStateOf(true) }
+    // 等待回答时必须展开，否则看不到问题和输入框
+    var expanded by remember { mutableStateOf(style == ChainOfThoughtStyle.CARD || isPending) }
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
@@ -648,7 +405,7 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                     imageVector = HugeIcons.BubbleChatQuestion,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
-                    tint = LocalContentColor.current.copy(alpha = 0.7f)
+                    tint = stepIconTint(),
                 )
             }
         },
@@ -658,10 +415,10 @@ private fun ChainOfThoughtScope.AskUserToolStep(
                     R.string.chat_message_tool_ask_questions,
                     questions.size
                 ),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.secondary,
+                style = stepLabelTextStyle,
+                color = stepLabelColor(),
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = 2,
+                maxLines = stepLabelMaxLines,
                 overflow = TextOverflow.Ellipsis,
             )
         },

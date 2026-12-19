@@ -47,7 +47,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
@@ -65,7 +67,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
-import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
@@ -75,6 +76,7 @@ import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
@@ -88,19 +90,11 @@ import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.components.ui.Favicon
 import me.rerere.rikkahub.ui.components.ui.FaviconRow
 import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.design.SurfaceKind
-import me.rerere.rikkahub.ui.design.SurfaceSpec
-import me.rerere.rikkahub.ui.design.designSurface
-import me.rerere.rikkahub.ui.design.designSurfaceColor
-import me.rerere.rikkahub.ui.modifier.HapticKind
-import me.rerere.rikkahub.ui.modifier.hapticPress
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
-import me.rerere.rikkahub.ui.modifier.rememberAppearanceHaptics
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
-import me.rerere.rikkahub.ui.theme.scaledCorner
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.urlDecode
@@ -113,18 +107,8 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun ChatMessage(
     node: MessageNode,
-    // Tolerant default: node.currentMessage throws when selectIndex is stale, and a default
-    // argument is evaluated before the body runs, so the guard in the body could never catch it.
-    displayMessage: UIMessage = node.messages.getOrNull(node.selectIndex)
-        ?: node.messages.lastOrNull()
-        ?: UIMessage.assistant(""),
     modifier: Modifier = Modifier,
     loading: Boolean = false,
-    // Whether a generation is running anywhere in this conversation, independent of
-    // `loading` (which the caller narrows to this node being the last message) - see the
-    // rerun-button gate in ChatMessageToolStep, which must not show while any generation
-    // is in flight, not just one on this exact message.
-    generationActive: Boolean = loading,
     model: Model? = null,
     assistant: Assistant? = null,
     lastMessage: Boolean = false,
@@ -138,16 +122,10 @@ fun ChatMessage(
     onToggleFavorite: (() -> Unit)? = null,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, scope: me.rerere.rikkahub.service.ChatService.ApprovalScope, toolName: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onRerunTool: (suspend (toolCallId: String) -> me.rerere.rikkahub.service.ChatService.RerunToolResult)? = null,
 ) {
-    // node.selectIndex can be stale (e.g. after a branch/message was removed) or the
-    // node can be empty; degrade to the last message, or render nothing, instead of
-    // crashing with an IndexOutOfBoundsException.
-    if (node.messages.isEmpty()) return
-    val message = displayMessage
-    val actionMessage = node.messages.getOrNull(node.selectIndex) ?: node.messages.last()
+    val message = node.messages[node.selectIndex]
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
@@ -217,11 +195,9 @@ fun ChatMessage(
                 parts = message.parts,
                 annotations = message.annotations,
                 loading = loading,
-                generationActive = generationActive,
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onRerunTool = onRerunTool,
                 onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
             )
 
@@ -248,10 +224,10 @@ fun ChatMessage(
                 fadeOut(motionScheme.fastEffectsSpec())
         ) {
             Column(
-                modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                modifier = Modifier.animateContentSize()
             ) {
                 ChatMessageActionButtons(
-                    message = actionMessage,
+                    message = message,
                     onRegenerate = onRegenerate,
                     node = node,
                     onUpdate = onUpdate,
@@ -276,7 +252,7 @@ fun ChatMessage(
     }
     if (showActionsSheet) {
         ChatMessageActionsSheet(
-            message = actionMessage,
+            message = message,
             onEdit = onEdit,
             onDelete = onDelete,
             onShare = onShare,
@@ -330,15 +306,13 @@ private fun MessagePartsBlock(
     parts: List<UIMessagePart>,
     annotations: List<UIMessageAnnotation>,
     loading: Boolean,
-    generationActive: Boolean = loading,
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, scope: me.rerere.rikkahub.service.ChatService.ApprovalScope, toolName: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onRerunTool: (suspend (toolCallId: String) -> me.rerere.rikkahub.service.ChatService.RerunToolResult)? = null,
     onUserMessageClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    // 消息输出HapticFeedback：走统一档位，OFF 时这里一声不响
-    val haptics = rememberAppearanceHaptics()
+    // 消息输出HapticFeedback
+    val hapticFeedback = LocalHapticFeedback.current
     val settings = LocalSettings.current
     val partsState by rememberUpdatedState(parts)
 
@@ -367,44 +341,40 @@ private fun MessagePartsBlock(
             .debounce(50.milliseconds)
             .collect { parts ->
                 if (parts.isNotEmpty() && loading && settings.displaySetting.enableMessageGenerationHapticEffect) {
-                    haptics.press()
+                    hapticFeedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                 }
             }
     }
 
     // Render parts in original order (group thinking/tool as chain-of-thought)
-    // Key by size + last-part identity to avoid Compose's O(N) list-comparison on every
-    // recomposition. During streaming the list grows one element at a time so size alone is
-    // sufficient to detect a meaningful change; the lastOrNull() hash catches in-place edits
-    // on the tail part (e.g. streaming text appended to the final Text part).
-    val partsKey = parts.size.toString() + (parts.lastOrNull()?.hashCode()?.toString() ?: "")
-    val groupedParts = remember(partsKey) { parts.groupMessageParts() }
+    val groupedParts = remember(parts) { parts.groupMessageParts() }
     groupedParts.fastForEach { block ->
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
-                    // Force-expand whenever any tool step is awaiting approval. Without
-                    // this, on 3+ pending tool calls only the last 2 rows are visible
-                    // and the first sits hidden behind the "show more" arrow — easy to
-                    // miss when the agent is asking for the user's go-ahead.
-                    val hasPendingApproval = block.steps.any {
-                        it is ThinkingStep.ToolStep &&
-                            it.tool.approvalState is ToolApprovalState.Pending
-                    }
                     // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
                     val firstPendingIndex = block.steps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
-                    val collapsedVisibleCount = if (firstPendingIndex == -1) {
-                        COLLAPSED_VISIBLE_STEPS
-                    } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
+                    val pendingStepCount = if (firstPendingIndex == -1) 0 else block.steps.size - firstPendingIndex
+                    val chainOfThoughtStyle = settings.displaySetting.chainOfThoughtStyle
+                    // 只有一个步骤时摘要和步骤本身说的是同一件事，直接显示步骤，省得点两次
+                    val isSingleStep = block.steps.size == 1
+                    // 文本样式默认整组收成一行摘要，只露出等待审批的步骤
+                    val collapsedVisibleCount = when (chainOfThoughtStyle) {
+                        ChainOfThoughtStyle.CARD -> maxOf(COLLAPSED_VISIBLE_STEPS, pendingStepCount)
+                        ChainOfThoughtStyle.TEXT -> if (isSingleStep) 1 else pendingStepCount
                     }
                     ChainOfThought(
-                        modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                        modifier = Modifier.animateContentSize(),
                         steps = block.steps,
                         collapsedVisibleCount = collapsedVisibleCount,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
-                        forceExpanded = hasPendingApproval,
+                        style = chainOfThoughtStyle,
+                        collapsedSummary = if (isSingleStep) {
+                            null
+                        } else {
+                            { ThinkingStepsSummary(steps = block.steps, loading = loading) }
+                        },
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
                         ),
@@ -427,10 +397,8 @@ private fun MessagePartsBlock(
                                         tool = step.tool,
                                         loading = loading && !step.tool.isExecuted,
                                         assistant = assistant,
-                                        generationActive = generationActive,
                                         onToolApproval = onToolApproval,
                                         onToolAnswer = onToolAnswer,
-                                        onRerunTool = onRerunTool,
                                     )
                                 }
                             }
@@ -455,14 +423,6 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
-                        // A Text part may carry a `rikkahub.webview` metadata block
-                        // emitted by a JS skill. When present we render a tap-to-open
-                        // card that routes into BrowserActivity instead of the standard
-                        // markdown ("browser as the viewer"). The card returns true on
-                        // render so we skip the markdown branch. Only consider for
-                        // non-user messages: user messages don't carry this metadata.
-                        val renderedAsWebviewCard =
-                            role != MessageRole.USER && SkillWebviewCardOrNull(part)
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
                         val textContent = @Composable {
@@ -474,7 +434,7 @@ private fun MessagePartsBlock(
                                     // 用户气泡不占满整行，和助手的回复错开
                                     modifier = Modifier
                                         .padding(start = 24.dp)
-                                        .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                                        .animateContentSize(),
                                 ) {
                                     MarkdownBlock(
                                         content = part.text.replaceRegexes(
@@ -507,7 +467,7 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    modifier = Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                                                    modifier = Modifier.animateContentSize(),
                                                 ) {
                                                     MarkdownBlock(
                                                         content = paragraph,
@@ -528,17 +488,15 @@ private fun MessagePartsBlock(
                                         streaming = streamingText,
                                         onClickCitation = handleClickCitation,
                                         modifier = Modifier
-                                            .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+                                            .animateContentSize()
                                     )
                                 }
                             }
                         }
 
                         // Markdown 由 BetterText 渲染，要用它自己的选择容器；生成中也可以选择
-                        if (!renderedAsWebviewCard) {
-                            SelectableContent {
-                                textContent()
-                            }
+                        SelectableContent {
+                            textContent()
                         }
                     }
 
@@ -643,35 +601,20 @@ private fun ChatMessageBubble(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressProgress by animatePressProgress(interactionSource)
-    // 气泡的 24dp 是设计常量，乘外观倍率；按下时收到 12dp 的手感保留
-    val baseCorner = scaledCorner(BubbleCorner)
-    val tailCorner = scaledCorner(BubbleTailCorner)
-    val corner = lerp(baseCorner, scaledCorner(BubblePressedCorner), pressProgress)
+    val corner = lerp(BubbleCorner, BubblePressedCorner, pressProgress)
     val shape = if (role == MessageRole.USER) {
-        RoundedCornerShape(topStart = corner, topEnd = tailCorner, bottomEnd = corner, bottomStart = corner)
+        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
     } else {
-        RoundedCornerShape(topStart = tailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
+        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
     }
     val contentColor = contentColorFor(color)
-    // 气泡属于 LIST_ITEM：只有 FULL 才会被涂上材料，其余档位下渲染器原样返回，
-    // 底色也回到调用方算好的那个颜色，观感和改动前一致。
-    val spec = SurfaceSpec(
-        kind = SurfaceKind.LIST_ITEM,
-        shape = shape,
-        edges = false,
-        containerColor = color,
-    )
     Box(
         modifier = modifier
-            .designSurface(spec)
             .clipDrawing(shape)
-            .background(designSurfaceColor(spec))
+            .background(color)
             .then(
                 if (onClick != null) {
-                    Modifier
-                        // 点气泡进编辑：有后果，用 Major 档
-                        .hapticPress(interactionSource, HapticKind.Confirm)
-                        .clickable(interactionSource = interactionSource, indication = ripple(), onClick = onClick)
+                    Modifier.clickable(interactionSource = interactionSource, indication = ripple(), onClick = onClick)
                 } else {
                     Modifier
                 },

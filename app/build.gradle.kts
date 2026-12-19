@@ -9,6 +9,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.google.services)
+    alias(libs.plugins.firebase.crashlytics)
+    alias(libs.plugins.baselineprofile)
 }
 
 android {
@@ -20,11 +23,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "excp.rikkahub"
+        applicationId = "me.rerere.rikkahub"
         minSdk = 26
         targetSdk = 37
-        versionCode = (findProperty("agentVersionCode") as String?)?.toInt() ?: 202
-        versionName = (findProperty("agentVersionName") as String?) ?: "3.3.4-agent.6"
+        versionCode = 202
+        versionName = "3.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -65,17 +68,7 @@ android {
                     storePassword = storePasswordValue
                     keyAlias = keyAliasValue
                     keyPassword = keyPasswordValue
-                } else {
-                    val missing = buildList {
-                        if (storeFilePath == null) add("storeFile")
-                        if (storePasswordValue == null) add("storePassword")
-                        if (keyAliasValue == null) add("keyAlias")
-                        if (keyPasswordValue == null) add("keyPassword")
-                    }
-                    logger.warn("Signing config: local.properties is missing $missing, release build will be unsigned")
                 }
-            } else {
-                logger.warn("Signing config: local.properties not found, release build will be unsigned")
             }
         }
     }
@@ -88,13 +81,11 @@ android {
             }
             buildConfigField("String", "VERSION_NAME", "\"${android.defaultConfig.versionName}\"")
             buildConfigField("String", "VERSION_CODE", "\"${android.defaultConfig.versionCode}\"")
-            buildConfigField("String", "UPDATE_API_URL", "\"\"")
         }
         debug {
             applicationIdSuffix = ".debug"
             buildConfigField("String", "VERSION_NAME", "\"${android.defaultConfig.versionName}\"")
             buildConfigField("String", "VERSION_CODE", "\"${android.defaultConfig.versionCode}\"")
-            buildConfigField("String", "UPDATE_API_URL", "\"\"")
         }
     }
     // 按分发渠道区分：github 是 GitHub Release / 每日构建的 APK，play 是上架 Google Play 的 AAB
@@ -118,44 +109,24 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
-        // agent-keyboard IPC (IKeyboardApi.aidl + EditorInfoBundle.aidl) and the Shizuku
-        // user service (IShizukuUserService.aidl) both live in src/main/aidl.
-        aidl = true
     }
     sourceSets {
-        getByName("androidTest").assets.directories.add("$projectDir/schemas")
+        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
     }
     androidResources {
         generateLocaleConfig = true
         // 只保留 app 自己翻译过的语言，依赖库（AndroidX、GMS 等）带的其他语言资源不打包
-        localeFilters += listOf("en", "ar", "de", "ja", "ko", "ko-rKR", "ru", "th", "zh", "zh-rTW")
+        // 库的简体中文放在 values-zh-rCN，只写 zh 会被滤掉，TalkBack 就会读出英文的 Close sheet、Not selected 等
+        localeFilters += listOf("en", "ar", "de", "ja", "ko", "ko-rKR", "ru", "th", "zh", "zh-rCN", "zh-rTW")
     }
     packaging {
         jniLibs {
-            // KEEP THIS. useLegacyPackaging = true means "store libs deflated, extract at
-            // install" (android:extractNativeLibs="true"). It is the size-optimal option:
-            // the 3.3.4 arm64 APK carries 39.47 MB of .so as 16.37 MB of deflate, i.e. it
-            // saves ~23 MB over useLegacyPackaging = false (stored, 16 KB aligned, mmap'd
-            // straight out of the APK). Flipping it to false grows the download ~2.4x and
-            // only buys a slightly faster first launch. Install-time extraction is accepted.
             useLegacyPackaging = true
         }
         resources {
             // BouncyCastle 的 Picnic 后量子签名查找表（约 1.2MB），JSch 用不到
             excludes += "org/bouncycastle/pqc/crypto/picnic/**"
         }
-    }
-    lint {
-        // FullBackupContent insists every <exclude> path lives under a previously
-        // <include>'d root. Our backup_rules.xml + data_extraction_rules.xml use
-        // include="upload/" + explicit excludes for databases / sharedpref /
-        // datastore/ / known_hosts / browser-profile/ / local-models/ as
-        // belt-and-suspenders defence: if anyone later adds a broader <include>
-        // (e.g. domain="root"), the excludes still keep credentials and
-        // multi-GB local LLM weights off the cloud-backup path. Lint reads that
-        // pattern as redundant; the runtime accepts it. Keep the rules; mute
-        // the check.
-        disable.add("FullBackupContent")
     }
     tasks.withType<KotlinCompile>().configureEach {
         compilerOptions.optIn.add("androidx.compose.material3.ExperimentalMaterial3Api")
@@ -168,8 +139,20 @@ android {
         compilerOptions.optIn.add("kotlin.uuid.ExperimentalUuidApi")
         compilerOptions.optIn.add("kotlin.time.ExperimentalTime")
         compilerOptions.optIn.add("kotlinx.coroutines.ExperimentalCoroutinesApi")
-        // ExperimentalNavigation3Api was renamed/removed in newer navigation3 — opt-in is
-        // no longer required and the marker class no longer exists in the runtime artifact.
+        compilerOptions.optIn.add("androidx.navigation3.runtime.ExperimentalNavigation3Api")
+    }
+}
+
+// 两个渠道的启动路径一样，profile 合并到 src/main 共用，不按变体各存一份
+baselineProfile {
+    mergeIntoMain = true
+}
+
+// baselineprofile 插件按 release 复制出 nonMinifiedRelease 时只关掉 isMinifyEnabled，关不掉 optimization，
+// 不手动关的话生成用的包会被 R8 内联、合并类，profile 里记下的是优化后的类和方法
+androidComponents {
+    finalizeDsl { extension ->
+        extension.buildTypes.findByName("nonMinifiedRelease")?.optimization?.enable = false
     }
 }
 
@@ -209,8 +192,6 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 }
 
 dependencies {
-    // lucide icons
-    implementation(libs.lucide.icons)
     implementation(libs.quickjs)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -218,7 +199,6 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.profileinstaller)
-    implementation(libs.androidx.webkit)
     implementation(libs.termux.terminal.view) {
         // terminal-emulator 由仓库内的 :terminal 模块提供, 不再引入上游 aar
         exclude(group = "com.termux.termux-app", module = "terminal-emulator")
@@ -241,6 +221,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.material3.adaptive.navigation3)
 
+    // Firebase
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.analytics)
+    implementation(libs.firebase.crashlytics)
 
     // DataStore
     implementation(libs.androidx.datastore.preferences)
@@ -258,9 +242,6 @@ dependencies {
     implementation(libs.haze.blur.material3)
     implementation(libs.haze.glass)
     implementation(libs.haze.glass.material3)
-
-    // Backdrop (liquid glass refraction + chromatic dispersion on top of haze)
-    implementation(libs.backdrop)
 
     // koin
     implementation(platform(libs.koin.bom))
@@ -309,6 +290,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     implementation(libs.androidx.room.paging)
+    baselineProfile(project(":app:baselineprofile"))
     ksp(libs.androidx.room.compiler)
 
     // Paging3
@@ -352,25 +334,8 @@ dependencies {
     // sqlite-android (requery SQLite for Android)
     implementation(libs.sqlite.android)
 
-    // Google Play Services Location (FusedLocationProvider)
-    implementation(libs.play.services.location)
-    // kotlinx.coroutines.tasks.await for Task<*> (was previously transitive via Firebase)
-    implementation(libs.kotlinx.coroutines.play.services)
-
-    // AndroidX Biometric (BiometricPrompt)
-    implementation(libs.androidx.biometric)
-
-    // AndroidX Media — MediaSessionCompat, MediaButtonReceiver, NotificationCompat.MediaStyle
-    implementation(libs.androidx.media)
-
-    // AndroidX DocumentFile — Phase 25 SAF tree traversal for the ExternalStorage tools
-    // (USB / SD / Downloads / cloud DocumentsProvider access via persisted tree grants).
-    implementation(libs.androidx.documentfile)
-
     // modules
     implementation(project(":ai"))
-    implementation(project(":local-llm"))
-    implementation(project(":llama-cpp"))
     implementation(project(":web"))
     implementation(project(":document"))
     implementation(project(":search"))
@@ -384,17 +349,8 @@ dependencies {
     implementation(project(":oauth"))
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar", "*.aar"))))
 
-    // SSH client (Mwiede fork — maintained, Android-friendly)
-    implementation(libs.jsch)
-
-    // Cron utilities (expression parsing & validation)
-    implementation(libs.cron.utils)
-
-    // Shizuku client — lets shizuku_exec run a shell command with the shell UID's
-    // privileges without root. :api is the client SDK; :provider ships ShizukuProvider,
-    // the ContentProvider that receives the binder from the Shizuku app.
-    implementation(libs.shizuku.api)
-    implementation(libs.shizuku.provider)
+    // Leak Canary
+    // debugImplementation(libs.leakcanary.android)
 
     // tests
     testImplementation(libs.junit)
