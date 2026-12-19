@@ -163,6 +163,8 @@ import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
+const val IM_MODE_PREFERENCE = "im_mode"
+
 private const val TAG = "RouteActivity"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
@@ -410,7 +412,8 @@ class RouteActivity : ComponentActivity() {
                                     id = Uuid.parse(key.id),
                                     text = key.text,
                                     files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) }
+                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
+                                    assistantId = key.assistantId?.let { Uuid.parse(it) },
                                 )
                             }
 
@@ -799,12 +802,21 @@ class RouteActivity : ComponentActivity() {
 }
 
 sealed interface Screen : NavKey {
+    /** IM 模式的首页（会话 / 助手 tab），只在 IM 模式下作为栈底出现 */
+    @Serializable
+    data object Home : Screen
+
+    /** IM 模式下的个人页：资料、更新/备份提醒和原来抽屉里的各个入口 */
+    @Serializable
+    data object Profile : Screen
+
     @Serializable
     data class Chat(
         val id: String,
         val text: String? = null,
         val files: List<String> = emptyList(),
-        val nodeId: String? = null
+        val nodeId: String? = null,
+        val assistantId: String? = null
     ) : Screen
 
     @Serializable
