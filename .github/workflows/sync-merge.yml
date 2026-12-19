@@ -1,0 +1,53 @@
+name: Sync merge (fork-first)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'Upstream ref (branch or tag)'
+        required: true
+        default: 'master'
+      strategy:
+        description: 'Conflict strategy: ours | theirs'
+        required: true
+        default: 'ours'
+      out_branch:
+        description: 'Output branch name'
+        required: true
+        default: 'agent-sync-340'
+
+permissions:
+  contents: write
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent-3.3.4
+          fetch-depth: 0
+          submodules: false
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge upstream with strategy
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/rikkahub/rikkahub.git
+          git fetch --no-tags upstream "${{ inputs.upstream_ref }}"
+          UP=$(git rev-parse FETCH_HEAD)
+          echo "upstream=$UP"
+          git checkout -B "${{ inputs.out_branch }}"
+          if [ "${{ inputs.strategy }}" = "theirs" ]; then
+            git merge --no-edit -X theirs "$UP"
+          else
+            git merge --no-edit -X ours "$UP"
+          fi
+          git log --oneline -3
+          git push -f origin "HEAD:refs/heads/${{ inputs.out_branch }}"
