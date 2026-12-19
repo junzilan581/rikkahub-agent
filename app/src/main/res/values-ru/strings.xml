@@ -474,7 +474,6 @@
   <string name="photo">Фото</string>
   <string name="pin_chat">Закрепить чат</string>
   <string name="pinned_chats">Закреплённые чаты</string>
-  <string name="placeholder_battery_level">Уровень заряда</string>
   <string name="placeholder_char">Имя ассистента</string>
   <string name="placeholder_current_date">Дата</string>
   <string name="placeholder_device_info">Информация об устройстве</string>
@@ -2083,7 +2082,7 @@
   <string name="media_creation_page_resume">Продолжить получение результата</string>
   <string name="media_creation_page_retry">Повторить</string>
   <string name="media_creation_page_edit">Изменить</string>
-  <string name="media_creation_page_copy_prompt">Скопировать промпт</string>
+  <string name="media_creation_page_copy_prompt">Копировать промпт</string>
   <string name="media_creation_page_prompt_copied">Промпт скопирован</string>
   <string name="media_creation_page_no_providers">Провайдер генерации медиа ещё не настроен</string>
   <string name="media_creation_page_cancelled_task_running">Ожидание остановлено. Задача может всё ещё выполняться на сервере.</string>

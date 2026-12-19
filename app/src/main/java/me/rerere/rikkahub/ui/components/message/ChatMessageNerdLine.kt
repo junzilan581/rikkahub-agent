@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,23 +13,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.RichTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +66,6 @@ import java.time.Duration
  *
  * 多轮工具调用时 usage 是各步累计值，行内只显示最后一次请求的上下文占用，累计值放在详情里。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatMessageNerdLine(
     message: UIMessage,
@@ -79,14 +81,17 @@ fun ChatMessageNerdLine(
     val contextLength = remember(settings.providers, message.modelId) {
         settings.findModelById(message.modelId)?.contextLength?.takeIf { it > 0 }
     }
-    val tooltipState = rememberTooltipState(isPersistent = true)
-    val scope = rememberCoroutineScope()
+    var showDetails by rememberSaveable { mutableStateOf(false) }
 
-    TooltipBox(
-        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-        tooltip = {
-            RichTooltip(
-                title = { Text(stringResource(R.string.chat_message_usage_title)) },
+    ProvideTextStyle(MaterialTheme.typography.labelSmall.copy(color = color)) {
+        CompositionLocalProvider(LocalContentColor provides color) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showDetails = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 UsageDetails(stats, contextLength)
             }
@@ -118,14 +123,8 @@ fun ChatMessageNerdLine(
                         )
                     }
                     StatsItem(
-                        icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
-                        content = {
-                            Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
-                            val cached = stats.lastUsage.cachedTokens
-                            if (cached > 0) {
-                                Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
-                            }
-                        }
+                        icon = { StatsIcon(HugeIcons.Repeat, stringResource(R.string.chat_message_usage_step_count)) },
+                        content = { Text(text = stringResource(R.string.chat_message_usage_steps, stats.steps)) }
                     )
                     // Cost (USD) — показан, когда провайдер его отдаёт (например OpenRouter usage.cost)
                     val cost = usage.cost
@@ -135,6 +134,71 @@ fun ChatMessageNerdLine(
                             content = { AnimatedValueText(text = formatCost(cost)) }
                         )
                     }
+                }
+                if (stats.tps != null) {
+                    StatsItem(
+                        icon = { StatsIcon(HugeIcons.Zap, stringResource(R.string.chat_message_usage_speed)) },
+                        content = { Text(text = "${stats.tps.toFixed(1)} tok/s") }
+                    )
+                }
+                StatsItem(
+                    icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
+                    content = {
+                        Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
+                        val cached = stats.lastUsage.cachedTokens
+                        if (cached > 0) {
+                            Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    if (showDetails) {
+        UsageSheet(
+            stats = stats,
+            contextLength = contextLength,
+            onDismiss = { showDetails = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UsageSheet(
+    stats: NerdStats,
+    contextLength: Int?,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.chat_message_usage_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            CardGroup {
+                contextUsageItem(lastUsage = stats.lastUsage, contextLength = contextLength)
+                val total = stats.total
+                if (stats.steps > 1) {
+                    usageItem(R.string.chat_message_usage_step_count, stats.steps.toString())
+                    usageItem(R.string.chat_message_usage_total_input, total.promptTokens.exact())
+                    if (total.cachedTokens > 0) usageItem(R.string.chat_message_usage_total_cached, total.cachedTokens.exact())
+                    usageItem(R.string.chat_message_usage_total_output, total.completionTokens.exact())
+                }
+                if (stats.tps != null) usageItem(R.string.chat_message_usage_speed, "${stats.tps.toFixed(1)} tok/s")
+                if (stats.durationMillis != null) {
+                    usageItem(R.string.chat_message_usage_duration, "${(stats.durationMillis / 1000f).toFixed(1)}s")
                 }
             }
         }
@@ -191,11 +255,33 @@ private data class UsageSegment(val label: String, val tokens: Int, val color: C
 /**
  * 最后一次请求的上下文占用：缓存命中、未命中的输入、输出依次排开，剩下的是窗口里的空余
  */
+private fun CardGroupScope.contextUsageItem(
+    lastUsage: TokenUsage,
+    contextLength: Int?,
+) {
+    val contextTokens = lastUsage.promptTokens + lastUsage.completionTokens
+    formItem(
+        headlineContent = { Text(stringResource(R.string.chat_message_usage_context)) },
+        trailingContent = {
+            if (contextLength != null) {
+                val fraction = contextTokens.toFloat() / contextLength
+                UsageValue(
+                    text = "${contextTokens.formatNumber()} / ${contextLength.formatNumber()} · ${(fraction * 100).toFixed(0)}%",
+                    color = if (fraction >= 0.9f) MaterialTheme.colorScheme.error else Color.Unspecified,
+                )
+            } else {
+                UsageValue(contextTokens.exact())
+            }
+        },
+    ) {
+        ContextUsageBar(lastUsage = lastUsage, contextLength = contextLength)
+    }
+}
+
 @Composable
 private fun ContextUsageBar(
     lastUsage: TokenUsage,
     contextLength: Int?,
-    modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val segments = listOf(
@@ -213,26 +299,7 @@ private fun ContextUsageBar(
     val hasFreeSpace = capacity > contextTokens
     val trackColor = colorScheme.surfaceContainerHighest
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier,
-    ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.chat_message_usage_context),
-                color = LocalContentColor.current.copy(alpha = 0.7f),
-                modifier = Modifier.weight(1f),
-            )
-            if (contextLength != null) {
-                val fraction = contextTokens.toFloat() / contextLength
-                Text(
-                    text = "${contextTokens.formatNumber()} / ${contextLength.formatNumber()} · ${(fraction * 100).toFixed(0)}%",
-                    color = if (fraction >= 0.9f) colorScheme.error else Color.Unspecified,
-                )
-            } else {
-                Text(text = contextTokens.exact())
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -278,26 +345,12 @@ private fun ContextUsageBar(
                     )
                     Text(
                         text = "${segment.label} ${segment.tokens.exact()}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun UsageDetailRow(label: String, value: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.Start),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = label,
-            color = LocalContentColor.current.copy(alpha = 0.7f),
-            modifier = Modifier.weight(1f),
-        )
-        Text(text = value)
     }
 }
 

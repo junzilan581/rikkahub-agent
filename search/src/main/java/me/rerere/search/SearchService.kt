@@ -72,6 +72,7 @@ interface SearchService<T : SearchServiceOptions> {
                 is SearchServiceOptions.TinyfishOptions -> TinyfishSearchService
                 is SearchServiceOptions.SerperOptions -> SerperSearchService
                 is SearchServiceOptions.DeepSeekOptions -> DeepSeekSearchService
+                is SearchServiceOptions.KimiOptions -> KimiSearchService
                 is SearchServiceOptions.CustomJsOptions -> CustomJsSearchService
             } as SearchService<T>
         }
@@ -204,6 +205,7 @@ sealed class SearchServiceOptions {
             TinyfishOptions::class to "Tinyfish",
             SerperOptions::class to "Serper",
             DeepSeekOptions::class to "DeepSeek",
+            KimiOptions::class to "Kimi",
             CustomJsOptions::class to "Custom JS",
         )
 
@@ -228,6 +230,7 @@ sealed class SearchServiceOptions {
             TinyfishOptions::class to { TinyfishOptions() },
             SerperOptions::class to { SerperOptions() },
             DeepSeekOptions::class to { DeepSeekOptions() },
+            KimiOptions::class to { KimiOptions() },
             CustomJsOptions::class to { CustomJsOptions() },
         )
     }
@@ -385,6 +388,14 @@ sealed class SearchServiceOptions {
     data class DeepSeekOptions(
         override val id: Uuid = Uuid.random(),
         val apiKey: String = "",
+    ) : SearchServiceOptions()
+
+    @Serializable
+    @SerialName("kimi")
+    data class KimiOptions(
+        override val id: Uuid = Uuid.random(),
+        val apiKey: String = "",
+        val baseUrl: String = KimiSearchService.DEFAULT_BASE_URL,
     ) : SearchServiceOptions()
 
     @Serializable
