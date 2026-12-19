@@ -610,6 +610,17 @@ class ChatService(
 
     // ---- Session 管理 ----
 
+    /**
+     * 每次模型请求前重新确认前台服务在位：OEM 可能在上一次工具结果和这次请求之间把它回收，
+     * 已经起来时这个调用几乎无开销。
+     */
+    private suspend fun awaitForegroundWorkReady() {
+        ChatGenerationForegroundService.start(context)
+        if (!ChatGenerationForegroundService.awaitReady()) {
+            Log.w(TAG, "Chat foreground service was not ready before work started")
+        }
+    }
+
     private fun getOrCreateSession(conversationId: Uuid): ConversationSession {
         return sessions.computeIfAbsent(conversationId) { id ->
             val settings = settingsStore.settingsFlow.value
@@ -2663,8 +2674,8 @@ class ChatService(
         additionalPrompt: String,
         keepRecentMessages: Int = 0,
     ): Result<Unit> = runCatching {
-        withLoadedSession(conversationId) { session ->
-            synchronized(session) {
+        val session = getOrCreateSession(conversationId)
+        synchronized(session) {
                 // 生成中的回复还没写完，压缩不到它，检查点也不能插到它前面
                 check(session.getJob() == null) {
                     context.getString(R.string.chat_page_compress_blocked_generating)
@@ -2683,7 +2694,6 @@ class ChatService(
                         )
                     }
                 }
-            }
         }
     }
 
