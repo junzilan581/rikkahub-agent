@@ -61,8 +61,8 @@ object ImportedDatabaseReconciler {
      * newer *shared* conversation columns were added) or this reconciliation will silently stop
      * matching. `internal` so a JVM test can assert these stay in sync with the schema export.
      */
-    internal const val EXPECTED_VERSION = 35
-    internal const val EXPECTED_IDENTITY_HASH = "37b2c7f9be2f1c2ee4bb9841212d328e"
+    internal const val EXPECTED_VERSION = 34
+    internal const val EXPECTED_IDENTITY_HASH = "8b42233d3ccc02f716cd8d6b3e5ec9c1"
 
     /**
      * Columns that a restored file must already have for its shared schema to be considered
