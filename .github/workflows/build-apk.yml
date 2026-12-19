@@ -126,7 +126,7 @@ jobs:
             ARGS+=("-PagentVersionName=${{ steps.ver.outputs.name }}")
             ARGS+=("-PagentVersionCode=${{ steps.ver.outputs.code }}")
           fi
-          ./gradlew assembleRelease --stacktrace --no-configuration-cache "${ARGS[@]}"
+          ./gradlew assembleGithubRelease --stacktrace --no-configuration-cache "${ARGS[@]}"
 
       - name: Collect APKs
         run: |
