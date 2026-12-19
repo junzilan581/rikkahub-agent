@@ -1,0 +1,156 @@
+name: Sync upstream (rikkahub)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_repo:
+        description: 'Upstream repo (owner/name)'
+        required: true
+        default: 'rikkahub/rikkahub'
+      upstream_branch:
+        description: 'Upstream branch'
+        required: true
+        default: 'master'
+      target_branch:
+        description: 'Local branch to sync'
+        required: true
+        default: 'agent-3.3.4'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+      UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_branch }}
+          fetch-depth: 0
+          submodules: false
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "${UPSTREAM_BRANCH}"
+          git branch -f upstream-target FETCH_HEAD
+
+      - name: Attempt merge and build report
+        id: attempt
+        shell: bash
+        run: |
+          set +e -uo pipefail
+          START_SHA=$(git rev-parse HEAD)
+          echo "start_sha=$START_SHA" >> "$GITHUB_OUTPUT"
+          UP=upstream-target
+          BASE=$(git merge-base HEAD "$UP")
+          read -r AHEAD BEHIND < <(git rev-list --left-right --count "HEAD...$UP")
+
+          reset_state() {
+            git merge --abort >/dev/null 2>&1 || true
+            git reset --hard "$START_SHA" >/dev/null 2>&1 || true
+            git clean -fd >/dev/null 2>&1 || true
+          }
+
+          REPORT="$RUNNER_TEMP/report.md"
+          {
+            echo "# Upstream sync report"
+            echo
+            echo "| item | value |"
+            echo "|---|---|"
+            echo "| Fork | \`${GITHUB_REPOSITORY}\` |"
+            echo "| Target branch | \`${TARGET_BRANCH}\` |"
+            echo "| Upstream | \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\` |"
+            echo "| Upstream commit | \`$(git rev-parse --short $UP)\` ($(git log -1 --format=%cI $UP)) |"
+            echo "| Local HEAD | \`$(git rev-parse --short HEAD)\` ($(git log -1 --format=%cI HEAD)) |"
+            echo "| Merge base | \`$(git rev-parse --short $BASE)\` ($(git log -1 --format=%cI $BASE)) |"
+            echo "| Commits | local ahead **$AHEAD**, behind **$BEHIND** |"
+            echo
+          } > "$REPORT"
+
+          echo "## Default merge" >> "$REPORT"
+          echo >> "$REPORT"
+          git merge --no-edit "$UP" > merge_default.log 2>&1
+          RC=$?
+          CLEAN=false
+          if [ $RC -eq 0 ]; then
+            CLEAN=true
+            echo "**Clean merge** — merged commit \`$(git rev-parse --short HEAD)\`" >> "$REPORT"
+            echo >> "$REPORT"
+            echo "Changed files: $(git diff --name-only HEAD^1 HEAD | wc -l)" >> "$REPORT"
+            echo "merged_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            echo "**Conflicts**" >> "$REPORT"
+            echo >> "$REPORT"
+            git diff --name-only --diff-filter=U | sort -u > "$RUNNER_TEMP/conflicts_default.txt"
+            git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' | cut -c1-2 | sort | uniq -c > "$RUNNER_TEMP/conflict_types.txt" || true
+            N=$(wc -l < "$RUNNER_TEMP/conflicts_default.txt")
+            echo "Conflicting files: **$N**" >> "$REPORT"
+            echo >> "$REPORT"
+            echo "Conflict types:" >> "$REPORT"
+            echo '```' >> "$REPORT"
+            cat "$RUNNER_TEMP/conflict_types.txt" >> "$REPORT"
+            echo '```' >> "$REPORT"
+            echo >> "$REPORT"
+            {
+              echo "<details><summary>All conflicting files ($N)</summary>"
+              echo
+              echo '```'
+              cat "$RUNNER_TEMP/conflicts_default.txt"
+              echo '```'
+              echo
+              echo "</details>"
+            } >> "$REPORT"
+            reset_state
+          fi
+
+          {
+            echo
+            echo "## Merge output (default)"
+            echo
+            echo '```'
+            tail -30 merge_default.log
+            echo '```'
+          } >> "$REPORT"
+
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+          echo "clean=$CLEAN" >> "$GITHUB_OUTPUT"
+
+      - name: Push merged branch
+        if: steps.attempt.outputs.clean == 'true'
+        run: |
+          set -euo pipefail
+          SHA="${{ steps.attempt.outputs.merged_sha }}"
+          git push origin "HEAD:refs/heads/${TARGET_BRANCH}" --force-with-lease="${TARGET_BRANCH}:${{ steps.attempt.outputs.start_sha }}" || \
+            git push origin "HEAD:refs/heads/sync-merged-${TARGET_BRANCH}"
+          cp "$RUNNER_TEMP/report.md" /tmp/report.md || true
+
+      - name: Publish report branch (always)
+        if: always() && steps.attempt.outputs.start_sha != ''
+        run: |
+          set -euo pipefail
+          START_SHA="${{ steps.attempt.outputs.start_sha }}"
+          git reset --hard "$START_SHA" || true
+          git checkout -f -B sync-report "$START_SHA"
+          cp "$RUNNER_TEMP/report.md" sync-upstream-report.md
+          if [ -f "$RUNNER_TEMP/conflicts_default.txt" ]; then
+            cp "$RUNNER_TEMP/conflicts_default.txt" sync-upstream-conflicts.txt
+          fi
+          git add sync-upstream-report.md
+          if [ -f sync-upstream-conflicts.txt ]; then git add sync-upstream-conflicts.txt; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: upstream sync report ($(date -u +%Y-%m-%d))"
+            git push -f origin sync-report
+          fi
