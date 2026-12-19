@@ -223,7 +223,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.accessibility_clear_text))
+                            Icon(HugeIcons.Cancel01, contentDescription = stringResource(R.string.clear))
                         }
                     }
                 },
@@ -770,19 +770,10 @@ private fun rememberQuickAddProviders(): List<QuickAddProvider> {
     }
 }
 
-// Шит с готовыми провайдерами и диалог конфигурации держим отдельно от кнопки в тулбаре: тот же
-// поток открывается из пустого состояния на странице, иначе пришлось бы держать две копии.
-@Composable
-private fun AddProviderFlow(
-    visible: Boolean,
-    presets: List<QuickAddProvider>,
-    startWith: ProviderSetting?,
-    onStartWithHandled: () -> Unit,
-    onDismissRequest: () -> Unit,
-    onAdd: (ProviderSetting) -> Unit,
-) {
-    val dialogState = useEditState<ProviderSetting> {
-        onAdd(it.trimmedForSave())
+    IconButton(
+        onClick = { showSheet = true }
+    ) {
+        Icon(HugeIcons.Add01, stringResource(R.string.add))
     }
     // Курсор сразу в поле ключа: после выбора готового провайдера это единственное, что осталось
     var focusKey by remember { mutableStateOf(false) }
