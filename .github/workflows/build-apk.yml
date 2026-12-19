@@ -112,6 +112,23 @@ jobs:
           echo "== latest schema: $LATEST =="
           python3 -c "import json,sys; d=json.load(open(sys.argv[1]))['database']; print('version=%s identityHash=%s entities=%d' % (d['version'], d['identityHash'], len(d['entities'])))" "$SCHEMA_DIR/$LATEST.json"
 
+      - name: Export Room schema
+        run: |
+          # ksp 在 compile 阶段就会把 schema 写到 app/schemas/.../<version>.json。
+          # 这里把它当构建产物带出来，方便核对 ImportedDatabaseReconciler 的常量。
+          SCHEMA_DIR=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
+          echo "== exported schemas =="
+          ls -1 "$SCHEMA_DIR" | sort -n | tail -3
+          mkdir -p /tmp/schemaout
+          cp "$SCHEMA_DIR"/*.json /tmp/schemaout/ 2>/dev/null || true
+
+      - name: Upload Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schema
+          path: /tmp/schemaout/
+          if-no-files-found: warn
+
       - name: Resolve version
         # На теге берём номер прямо из него: agent-v3.3.4-agent.6 -> 3.3.4-agent.6,
         # versionCode = 200 + N. Иначе APK уезжает с версией из build.gradle.kts,
