@@ -3414,4 +3414,7 @@
   <string name="setting_page_im_mode_desc">Show all chats on the home screen instead of separating them by assistant</string>
   <string name="setting_provider_page_remove_provider_override">Remove provider override</string>
   <string name="webview_page_forward">Forward</string>
+  <string name="assistant_page_local_tools_termux_perm_manual_hint">Android did not show the Termux permission dialog. Grant it manually on the Termux app page that just opened (Permissions → Allow), then come back and toggle again.</string>
+  <string name="assistant_page_local_tools_termux_perm_manual_hint_zh">系统没有弹出 Termux 权限对话框。已在打开的应用详情页里手动允许该权限，再回来重新打开开关即可。</string>
+  <string name="setting_termux_perm_manual_hint">Android did not show the permission dialog. Allow the permission manually on the Termux app page that just opened.</string>
 </resources>
