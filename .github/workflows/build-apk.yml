@@ -71,7 +71,11 @@ jobs:
             printf 'storeFile=agent.jks\nstorePassword=%s\nkeyAlias=rikkahub\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > local.properties
           else
-            echo "::warning::секрет KEYSTORE_BASE64 не задан, release будет без подписи"
+            echo "::warning::KEYSTORE_BASE64 secret not set, generating ephemeral keystore for signing"
+            keytool -genkeypair -v -keystore app/agent.jks -alias rikkahub \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=RikkaHub Agent"
+            printf 'storeFile=agent.jks\nstorePassword=android\nkeyAlias=rikkahub\nkeyPassword=android\n' > local.properties
           fi
 
       - name: Gradle cache
