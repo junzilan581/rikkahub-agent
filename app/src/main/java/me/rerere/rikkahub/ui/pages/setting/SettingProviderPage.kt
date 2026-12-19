@@ -664,6 +664,8 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.Claude -> "Claude"
     is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
+    // 其余类型（AICore / Codex / GeminiOAuth / 本地模型）不走这个"新建"入口
+    else -> this::class.simpleName.orEmpty()
 }
 
 @Composable
