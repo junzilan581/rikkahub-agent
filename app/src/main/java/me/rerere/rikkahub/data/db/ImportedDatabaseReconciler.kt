@@ -61,7 +61,7 @@ object ImportedDatabaseReconciler {
      * newer *shared* conversation columns were added) or this reconciliation will silently stop
      * matching. `internal` so a JVM test can assert these stay in sync with the schema export.
      */
-    internal const val EXPECTED_VERSION = 34
+    internal const val EXPECTED_VERSION = 35
     internal const val EXPECTED_IDENTITY_HASH = "8b42233d3ccc02f716cd8d6b3e5ec9c1"
 
     /**
@@ -191,6 +191,10 @@ object ImportedDatabaseReconciler {
                         }
                         // upstream 32 -> 33: SSH-воркспейсы (тип бэкенда и его конфиг)
                         // upstream 33 -> 34: смонтированные хранилища воркспейса
+                        // v35：会话表的 preview 列（最后一条消息摘要）
+                        if (!hasColumn(db, "ConversationEntity", "preview")) {
+                            db.execSQL("ALTER TABLE `ConversationEntity` ADD COLUMN `preview` TEXT NOT NULL DEFAULT ''")
+                        }
                         if (tableExists(db, "workspaces") && !hasColumn(db, "workspaces", "storage_mounts")) {
                             db.execSQL("ALTER TABLE `workspaces` ADD COLUMN `storage_mounts` TEXT NOT NULL DEFAULT '[]'")
                         }
