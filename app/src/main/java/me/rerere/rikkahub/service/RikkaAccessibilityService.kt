@@ -41,6 +41,14 @@ import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
 private const val TAG = "RikkaAccService"
+
+// ---- Phone Use ----
+private const val MAX_ELEMENTS = 150
+private const val MAX_LABEL_CHARS = 80
+// 没有自己文字的可点击容器，用里面的前几段文字当名字
+private const val MAX_LABEL_PARTS = 3
+private const val SCREENSHOT_RETRY_DELAY_MS = 1000L
+private const val JPEG_QUALITY = 80
 private const val GESTURE_TIMEOUT_MS = 5_000L
 private const val LOG_RING_SIZE = 50
 
