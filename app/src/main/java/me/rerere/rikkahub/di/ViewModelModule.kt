@@ -42,7 +42,7 @@ val viewModelModule = module {
     viewModel<ChatVM> { params ->
         ChatVM(
             id = params.get(),
-            assistantId = params.getOrNull(1),
+            assistantId = params[1],
             context = get(),
             settingsStore = get(),
             conversationRepo = get(),
