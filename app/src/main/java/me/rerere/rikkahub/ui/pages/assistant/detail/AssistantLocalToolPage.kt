@@ -1433,12 +1433,9 @@ private fun PermissionedSwitch(
     val ctx = LocalContext.current
     val toaster = LocalToaster.current
     val deniedToastFmt = stringResource(R.string.assistant_page_local_tools_perm_denied_toast)
-    val termuxManualPermHint = stringResource(R.string.assistant_page_local_tools_termux_perm_manual_hint)
 
     var showDialog by remember { mutableStateOf(false) }
     var pendingSpecialResume by remember { mutableStateOf(false) }
-    // 外部自定义权限（Termux RUN_COMMAND）请求后仍被拒时，引导用户去对应 App 的详情页
-    var pendingExternalPermCheck by remember { mutableStateOf<List<String>>(emptyList()) }
     // Bumped on ON_RESUME so permissionMissing recomputes when the user returns from settings.
     var resumeTrigger by remember { mutableStateOf(0) }
 
@@ -1450,29 +1447,10 @@ private fun PermissionedSwitch(
         if (denied.isEmpty()) {
             onCheckedChange(true)
         } else {
-            // Termux 的 RUN_COMMAND 在部分 ROM 上不会弹系统对话框（返回全 denied）。
-            // 这种情况给一条能自己走通的路：打开 Termux 应用详情页让用户手动授权。
-            val external = pendingExternalPermCheck.filter { denied.contains(it) }
-            pendingExternalPermCheck = emptyList()
-            if (external.isNotEmpty()) {
-                toaster.show(
-                    message = termuxManualPermHint,
-                    type = ToastType.Warning,
-                )
-                runCatching {
-                    ctx.startActivity(
-                        Intent(
-                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.parse("package:com.termux"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            } else {
-                toaster.show(
-                    message = String.format(deniedToastFmt, denied.joinToString(", ")),
-                    type = ToastType.Error,
-                )
-            }
+            toaster.show(
+                message = String.format(deniedToastFmt, denied.joinToString(", ")),
+                type = ToastType.Error,
+            )
         }
     }
 
@@ -1574,12 +1552,7 @@ private fun PermissionedSwitch(
                 if (PermissionHelper.hasRuntime(ctx, requiredRuntimePerms)) {
                     onCheckedChange(true)
                 } else {
-                    // 第三方（如 Termux）定义的 dangerous 级自定义权限，系统有时不会为
-                    // 它弹对话框（没有 activity 承载 / 厂商 ROM 过滤掉），此时 launcher
-                    // 静默返回全部 denied，用户看到的就是"点了没反应"。这里在发起请求后
-                    // 兜底检查一次：仍未授权就直接跳到 Termux 的应用详情页，让用户手动开。
                     runtimePermLauncher.launch(requiredRuntimePerms.toTypedArray())
-                    pendingExternalPermCheck = requiredRuntimePerms
                 }
             }
 
