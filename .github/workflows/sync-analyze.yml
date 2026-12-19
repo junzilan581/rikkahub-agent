@@ -1,0 +1,48 @@
+name: Sync analyze
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: agent-3.3.4
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream and merge
+        shell: bash
+        run: |
+          set +e
+          git remote add upstream https://github.com/rikkahub/rikkahub.git
+          git fetch --no-tags upstream master
+          UP=$(git rev-parse FETCH_HEAD)
+          git merge --no-edit "$UP" > merge.log 2>&1
+          echo "merge rc=$?"
+          git diff --name-only --diff-filter=U | sort -u > conflicts.txt
+          python3 sync_analyze.py
+          cp conflicts.txt "$RUNNER_TEMP/conflicts.txt"
+
+      - name: Publish analysis branch
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge --abort >/dev/null 2>&1 || true
+          git checkout -f -B sync-analysis agent-3.3.4
+          cp sync-analysis.md sync-upstream-analysis.md 2>/dev/null || true
+          cp "$RUNNER_TEMP/conflicts.txt" sync-upstream-conflicts.txt 2>/dev/null || true
+          git add sync-upstream-analysis.md sync-upstream-conflicts.txt 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "chore: conflict analysis ($(date -u +%Y-%m-%d))"
+          git push -f origin sync-analysis
