@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import java.util.concurrent.atomic.AtomicBoolean
+import me.rerere.rikkahub.data.model.getChatModelOf
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -2651,105 +2653,130 @@ class ChatService(
         }
     }
 
+    /**
+     * 手动压缩上下文。3.4.0 的语义：确认后压缩在会话的任务槽里后台跑，弹窗立刻关掉，
+     * 聊天页显示「压缩中」，停止生成可以取消，失败进这个对话的错误卡片。
+     * 压缩算法仍然走 fork 的 [generateAndStoreCompaction]（检查点 + 目标 token）。
+     */
     suspend fun compressConversation(
         conversationId: Uuid,
-        conversation: Conversation,
         additionalPrompt: String,
-        targetTokens: Int,
-        keepRecentMessages: Int = 32
-    ): Result<Unit> {
-        val releaseForegroundWork = foregroundWorkTracker.acquire()
-        return runCatching {
-            awaitForegroundWorkReady()
-            compactionMutexFor(conversationId).withLock {
-                val latestConversation = getConversationFlow(conversationId).value
-                    .takeIf { it.messageNodes.isNotEmpty() }
-                    ?: conversation
-                val allMessages = latestConversation.currentMessages
-                if (allMessages.isEmpty()) {
-                    throw IllegalStateException(
-                        context.getString(R.string.chat_page_compress_not_enough_messages)
-                    )
+        keepRecentMessages: Int = 0,
+    ): Result<Unit> = runCatching {
+        withLoadedSession(conversationId) { session ->
+            synchronized(session) {
+                // 生成中的回复还没写完，压缩不到它，检查点也不能插到它前面
+                check(session.getJob() == null) {
+                    context.getString(R.string.chat_page_compress_blocked_generating)
                 }
-
-                val currentView = loadCompactedMessageView(latestConversation)
-                // The retained-message setting is an upper bound. If a short conversation has
-                // fewer nodes than the requested tail but still overflowed because of a huge tool
-                // result, compact every node instead of rejecting the manual operation.
-                val requestedTailStart = if (keepRecentMessages in 1 until allMessages.size) {
-                    allMessages.size - keepRecentMessages
-                } else {
-                    allMessages.size
-                }
-                // Existing compactions already cover the raw prefix. Advance their boundary only;
-                // regenerating from all raw history is both needlessly expensive and can overflow
-                // the compression model before it gets a chance to summarize anything.
-                val rawTailStartIndex = maxOf(
-                    currentView.rawTailStartIndex,
-                    requestedTailStart,
-                )
-                val messagesToCompress = buildList {
-                    currentView.compaction?.let { add(ContextCompactionView.summaryMessage(it)) }
-                    addAll(
-                        allMessages.subList(
-                            currentView.rawTailStartIndex,
-                            rawTailStartIndex,
-                        )
-                    )
-                }
-
-                generateAndStoreCompaction(
-                    conversation = latestConversation,
-                    settings = settingsStore.settingsFlow.first(),
-                    messagesToCompress = messagesToCompress,
-                    rawTailStartIndex = rawTailStartIndex,
+                launchCompressionJob(
+                    session = session,
                     additionalPrompt = additionalPrompt,
-                    targetTokens = targetTokens.coerceAtLeast(1),
-                    isAuto = false,
-                )
-                Unit
+                    keepRecentMessages = keepRecentMessages,
+                ) { result ->
+                    // 停止生成取消的不算失败，addError 会忽略
+                    result.onFailure { e ->
+                        addError(
+                            e,
+                            session.id,
+                            title = context.getString(R.string.error_title_compress_conversation),
+                        )
+                    }
+                }
             }
-        }.also {
-            releaseForegroundWork()
-        }
-    }
-
-    private suspend fun awaitForegroundWorkReady() {
-        // Reassert the service for every model round. This is cheap when it is already running,
-        // and recovers when an OEM reclaimed it between a tool result and the next request.
-        ChatGenerationForegroundService.start(context)
-        if (!ChatGenerationForegroundService.awaitReady()) {
-            // Keep the operation usable on devices that reject FGS promotion, while making the
-            // degraded path explicit in logs. Normal interactive sends wait only until the
-            // service confirms startForeground() and wake-lock acquisition.
-            Log.w(TAG, "Chat foreground service was not ready before work started")
         }
     }
 
     /**
-     * Manual compression can outlive the chat screen. Keep it on [AppScope] so removing the
-     * activity from recents does not cancel an in-progress multi-pass compression request.
+     * 占住会话的任务槽跑一次压缩。和生成共用任务槽：期间界面显示加载中，
+     * 新消息照常排队、压缩完再发，停止生成能取消它。
      */
-    fun compressConversationAsync(
-        conversationId: Uuid,
-        conversation: Conversation,
+    private fun launchCompressionJob(
+        session: ConversationSession,
         additionalPrompt: String,
-        targetTokens: Int,
-        keepRecentMessages: Int = 32,
-    ): Deferred<Result<Unit>> = appScope.async {
-        compressConversation(
-            conversationId = conversationId,
-            conversation = conversation,
-            additionalPrompt = additionalPrompt,
-            targetTokens = targetTokens,
-            keepRecentMessages = keepRecentMessages,
-        ).onFailure {
-            addError(
-                it,
-                conversationId = conversationId,
-                title = context.getString(R.string.error_title_compress_conversation),
+        keepRecentMessages: Int,
+        onResult: (Result<Unit>) -> Unit,
+    ): Job {
+        // 成功回调之后、任务结束之前被取消的话完成回调还会再报一次取消，只认第一次
+        val delivered = AtomicBoolean(false)
+        val deliver = { result: Result<Unit> ->
+            if (delivered.compareAndSet(false, true)) onResult(result)
+        }
+        val job = launchGenerationJob(
+            conversationId = session.id,
+            activity = SessionActivity.Compressing,
+        ) {
+            session.processingStatus.value = context.getString(R.string.chat_page_compressing)
+            try {
+                compressNow(session, additionalPrompt, keepRecentMessages)
+                deliver(Result.success(Unit))
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                deliver(Result.failure(e))
+            } finally {
+                session.processingStatus.value = null
+            }
+        }
+        job.invokeOnCompletion { cause -> if (cause != null) deliver(Result.failure(cause)) }
+        session.setJob(job, activity = SessionActivity.Compressing)
+        return job
+    }
+
+    /** 实际的压缩：把检查点之后、保留区之前的消息压成新的检查点。 */
+    private suspend fun compressNow(
+        session: ConversationSession,
+        additionalPrompt: String,
+        keepRecentMessages: Int,
+    ) {
+        val conversationId = session.id
+        compactionMutexFor(conversationId).withLock {
+            val latestConversation = session.state.value
+            val allMessages = latestConversation.currentMessages
+            if (allMessages.isEmpty()) {
+                throw IllegalStateException(
+                    context.getString(R.string.chat_page_compress_not_enough_messages)
+                )
+            }
+
+            val currentView = loadCompactedMessageView(latestConversation)
+            // 保留的消息数只是上限：短对话但被超长工具结果撑爆时，压全部而不是直接拒绝
+            val requestedTailStart = if (keepRecentMessages in 1 until allMessages.size) {
+                allMessages.size - keepRecentMessages
+            } else {
+                allMessages.size
+            }
+            // 已有检查点已经覆盖了前面的原始消息，只推进它的边界
+            val rawTailStartIndex = maxOf(currentView.rawTailStartIndex, requestedTailStart)
+            if (rawTailStartIndex <= currentView.rawTailStartIndex) {
+                throw IllegalStateException(
+                    context.getString(R.string.chat_page_compress_nothing_to_compress)
+                )
+            }
+            val messagesToCompress = buildList {
+                currentView.compaction?.let { add(ContextCompactionView.summaryMessage(it)) }
+                addAll(
+                    allMessages.subList(currentView.rawTailStartIndex, rawTailStartIndex)
+                )
+            }
+
+            generateAndStoreCompaction(
+                conversation = latestConversation,
+                settings = settingsStore.settingsFlow.first(),
+                messagesToCompress = messagesToCompress,
+                rawTailStartIndex = rawTailStartIndex,
+                additionalPrompt = additionalPrompt,
+                targetTokens = compactionTargetTokens(latestConversation),
+                isAuto = false,
             )
         }
+    }
+
+    /** 手动压缩的目标 token：跟设置里当前模型的压缩配置走。 */
+    private fun compactionTargetTokens(conversation: Conversation): Int {
+        val settings = settingsStore.settingsFlow.value
+        val model = settings.getChatModelOf(conversation)
+        val contextLength = settings.getCompactionContextLength(model)
+        return settings.getContextCompactionTargetTokens(contextLength).coerceAtLeast(1)
     }
 
     private suspend fun generateAndStoreCompaction(
