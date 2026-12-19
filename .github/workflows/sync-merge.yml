@@ -8,9 +8,9 @@ on:
         required: true
         default: 'master'
       strategy:
-        description: 'Conflict strategy: ours | theirs'
+        description: 'Conflict strategy: ours | theirs | ours-file | theirs-file'
         required: true
-        default: 'ours'
+        default: 'ours-file'
       out_branch:
         description: 'Output branch name'
         required: true
@@ -44,10 +44,38 @@ jobs:
           UP=$(git rev-parse FETCH_HEAD)
           echo "upstream=$UP"
           git checkout -B "${{ inputs.out_branch }}"
-          if [ "${{ inputs.strategy }}" = "theirs" ]; then
-            git merge --no-edit -X theirs "$UP"
-          else
-            git merge --no-edit -X ours "$UP"
-          fi
+          STRAT="${{ inputs.strategy }}"
+          case "$STRAT" in
+            ours|theirs)
+              git merge --no-edit -X "$STRAT" "$UP" ;;
+            ours-file|theirs-file)
+              set +e
+              git merge --no-edit "$UP" > merge.log 2>&1
+              set -e
+              if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+                SIDE="${STRAT%-file}"
+                git diff --name-only --diff-filter=U | sort -u > conflicts.txt
+                echo "conflicted files: $(wc -l < conflicts.txt)"
+                while IFS= read -r f; do
+                  if [ "$SIDE" = "ours" ]; then
+                    git checkout --ours -- "$f" 2>/dev/null || true
+                  else
+                    git checkout --theirs -- "$f" 2>/dev/null || true
+                  fi
+                  git add -- "$f"
+                done < conflicts.txt
+                # any unmerged leftovers (delete/modify etc.)
+                git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' | cut -c4- | while IFS= read -r f; do
+                  if [ "$SIDE" = "ours" ]; then
+                    git checkout --ours -- "$f" 2>/dev/null || git rm -f -- "$f" >/dev/null 2>&1 || true
+                  else
+                    git checkout --theirs -- "$f" 2>/dev/null || git rm -f -- "$f" >/dev/null 2>&1 || true
+                  fi
+                  git add -A -- "$f" 2>/dev/null || true
+                done
+                git commit --no-edit
+              fi
+              ;;
+          esac
           git log --oneline -3
           git push -f origin "HEAD:refs/heads/${{ inputs.out_branch }}"
