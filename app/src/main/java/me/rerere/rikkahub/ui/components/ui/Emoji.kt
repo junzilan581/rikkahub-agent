@@ -99,7 +99,7 @@ fun EmojiPicker(
                         leadingIcon = {
                             Icon(
                                 imageVector = HugeIcons.Search01,
-                                contentDescription = stringResource(R.string.accessibility_search)
+                                contentDescription = null
                             )
                         },
                         modifier = Modifier
