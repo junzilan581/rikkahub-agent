@@ -83,7 +83,17 @@ fun SettingTermuxPage(
             integrationState = TermuxIntegration.state(ctx)
             toaster.show(ctx.getString(R.string.setting_termux_toast_permission_granted), type = ToastType.Success)
         } else {
-            toaster.show(ctx.getString(R.string.setting_termux_status_permission_missing), type = ToastType.Error)
+            // 部分 ROM 不会为第三方 App 定义的 dangerous 权限弹对话框，launcher 会静默
+            // 返回全 denied。别让用户卡在这里：直接打开 Termux 的应用详情页手动授权。
+            toaster.show(ctx.getString(R.string.setting_termux_perm_manual_hint), type = ToastType.Warning)
+            runCatching {
+                ctx.startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:com.termux"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
         }
     }
 
