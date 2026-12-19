@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.LeftToRightListBullet
 import me.rerere.hugeicons.stroke.Menu03
@@ -105,8 +106,9 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
-import me.rerere.rikkahub.ui.theme.LocalAppearance
-import me.rerere.rikkahub.ui.theme.LocalLiquidGlassBackdrop
+import me.rerere.rikkahub.ui.hooks.EditStateContent
+import me.rerere.rikkahub.ui.hooks.useEditState
+import me.rerere.rikkahub.ui.pages.home.isHomeTwoPane
 import me.rerere.rikkahub.utils.base64Decode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import org.koin.androidx.compose.koinViewModel
@@ -115,10 +117,10 @@ import org.koin.core.parameter.parametersOf
 import kotlin.uuid.Uuid
 
 @Composable
-fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
+fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, assistantId: Uuid? = null) {
     val vm: ChatVM = koinViewModel(
         parameters = {
-            parametersOf(id.toString())
+            parametersOf(id.toString(), assistantId?.toString())
         }
     )
     val navController = LocalNavController.current
@@ -135,8 +137,10 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     // 新会话发出第一条消息前，跟随抽屉当前选中的文件夹（#2133）
     val drawerVm: ChatDrawerVM = koinViewModel(viewModelStoreOwner = LocalContext.current as ComponentActivity)
     val selectedFolderId by drawerVm.selectedFolderId.collectAsStateWithLifecycle()
-    LaunchedEffect(selectedFolderId) {
-        vm.updateDraftFolder(selectedFolderId)
+    // IM 模式没有抽屉，新会话不归入任何文件夹
+    val imMode = navController.isImMode
+    LaunchedEffect(selectedFolderId, imMode) {
+        vm.updateDraftFolder(if (imMode) null else selectedFolderId)
     }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -144,7 +148,8 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     val focusManager = LocalFocusManager.current
 
     // Handle back press when drawer is open
-    BackHandler(enabled = drawerState.isOpen) {
+    // IM 模式不显示抽屉：从打开的抽屉进设置再开启 IM 模式时，恢复出的抽屉状态仍是打开的，不能拦截返回
+    BackHandler(enabled = !imMode && drawerState.isOpen) {
         scope.launch {
             drawerState.close()
         }
@@ -196,6 +201,29 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null) {
     }
 
     when {
+        // IM 模式下聊天页是从 Home 推进来的二级页面，不带抽屉；宽屏时它在首页右侧，不需要返回按钮
+        imMode -> {
+            ChatPageContent(
+                onStartVoiceMode = startVoiceMode,
+                inputState = inputState,
+                loadingJob = loadingJob,
+                processingStatus = processingStatus,
+                setting = setting,
+                conversation = conversation,
+                drawerState = drawerState,
+                navController = navController,
+                vm = vm,
+                chatListState = chatListState,
+                assistant = assistant,
+                currentChatModel = currentChatModel,
+                bigScreen = isHomeTwoPane(),
+                imMode = true,
+                errors = errors,
+                onDismissError = { vm.dismissError(it) },
+                onClearAllErrors = { vm.clearAllErrors() },
+            )
+        }
+
         isBigScreen -> {
             PermanentNavigationDrawer(
                 drawerContent = {
@@ -274,6 +302,7 @@ private fun ChatPageContent(
     processingStatus: String? = null,
     setting: Settings,
     bigScreen: Boolean,
+    imMode: Boolean = false,
     conversation: Conversation,
     drawerState: DrawerState,
     navController: Navigator,
@@ -361,51 +390,36 @@ private fun ChatPageContent(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier.fillMaxSize()
     ) {
-        CompositionLocalProvider(
-            LocalLiquidGlassBackdrop provides scene.chrome,
-            LocalSceneBackdrop provides scene,
-            LocalGlassLayerBudget provides glassLayerBudget,
-            LocalPageGlassLayerBudget provides pageLayerBudget,
-        ) {
-            Scaffold(
-                topBar = {
-                    TopBar(
-                        settings = setting,
-                        assistant = assistant,
-                        chatModel = currentChatModel,
-                        conversation = conversation,
-                        bigScreen = bigScreen,
-                        drawerState = drawerState,
-                        hazeState = hazeState,
-                        showCapsuleBackground = listScrolledUnderTopBar,
-                        onNewChat = {
-                            navigateToChatPage(navController)
-                        },
-                        onShowOverview = {
-                            selectionState.selecting = false
-                            previewMode = true
-                        },
-                        onExport = {
-                            // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
-                            previewMode = false
-                            selectionState.start(conversation.messageNodes.map { it.id })
-                        },
-                        onDelete = {
-                            showDeleteConfirm = true
-                        },
-                    )
-                },
-                bottomBar = {
-                    val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
-                    val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
-                    val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
-                    var showBackgroundTasks by remember { mutableStateOf(false) }
-                    if (showBackgroundTasks) {
-                        BackgroundTasksSheet(
-                            tasks = backgroundTasks,
-                            onStop = vm::stopBackgroundTask,
-                            onDismiss = { showBackgroundTasks = false },
-                        )
+        AssistantBackground(setting = setting, modifier = Modifier.hazeSource(hazeState))
+        Scaffold(
+            topBar = {
+                TopBar(
+                    settings = setting,
+                    assistant = assistant,
+                    chatModel = currentChatModel,
+                    conversation = conversation,
+                    bigScreen = bigScreen,
+                    drawerState = drawerState,
+                    onBack = if (imMode && !bigScreen) navController::popBackStack else null,
+                    hazeState = hazeState,
+                    showCapsuleBackground = listScrolledUnderTopBar,
+                    onNewChat = {
+                        navigateToChatPage(navController)
+                    },
+                    onShowOverview = {
+                        selectionState.selecting = false
+                        previewMode = true
+                    },
+                    onExport = {
+                        // 跟消息上的分享一样进入多选，默认全选，用户可以再挑
+                        previewMode = false
+                        selectionState.start(conversation.messageNodes.map { it.id })
+                    },
+                    onDelete = {
+                        showDeleteConfirm = true
+                    },
+                    onUpdateTitle = {
+                        vm.updateTitle(it)
                     }
                     ChatInput(
                         onStartVoiceMode = onStartVoiceMode,
@@ -584,7 +598,8 @@ private fun ChatPageContent(
                 showDeleteConfirm = false
                 scope.launch {
                     vm.deleteConversation(conversation).join()
-                    navigateToChatPage(navController)
+                    // IM 模式删完回到会话列表，经典模式开一个新会话
+                    if (imMode) navController.popBackStack() else navigateToChatPage(navController)
                 }
             },
             onDismiss = { showDeleteConfirm = false },
@@ -688,6 +703,7 @@ private fun TopBar(
     conversation: Conversation,
     drawerState: DrawerState,
     bigScreen: Boolean,
+    onBack: (() -> Unit)?,
     hazeState: HazeState,
     showCapsuleBackground: Boolean,
     onNewChat: () -> Unit,
@@ -717,7 +733,18 @@ private fun TopBar(
             TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
         },
         navigationIcon = {
-            if (!bigScreen) {
+            if (onBack != null) {
+                ChatTopBarCapsule(
+                    hazeState = hazeState,
+                    displaySetting = settings.displaySetting,
+                    showBackground = showCapsuleBackground,
+                    modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(HugeIcons.ArrowLeft01, stringResource(R.string.back))
+                    }
+                }
+            } else if (!bigScreen) {
                 ChatTopBarCapsule(
                     hazeState = hazeState,
                     displaySetting = settings.displaySetting,
@@ -729,7 +756,7 @@ private fun TopBar(
                             scope.launch { drawerState.open() }
                         }
                     ) {
-                        Icon(HugeIcons.Menu03, stringResource(R.string.menu))
+                        Icon(HugeIcons.Menu03, stringResource(R.string.chat_page_open_conversation_list))
                     }
                 }
             }
@@ -790,7 +817,7 @@ private fun TopBar(
                         onNewChat()
                     }
                 ) {
-                    Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_message))
+                    Icon(HugeIcons.MessageAdd01, stringResource(R.string.chat_page_new_conversation))
                 }
                 ChatPageMenu(
                     enabled = conversation.messageNodes.isNotEmpty(),

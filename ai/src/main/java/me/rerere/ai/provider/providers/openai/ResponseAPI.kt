@@ -58,6 +58,7 @@ import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
 import me.rerere.ai.util.json
 import me.rerere.ai.util.logRequestBody
+import me.rerere.ai.util.logResponseContent
 import me.rerere.ai.util.mergeCustomBody
 import me.rerere.ai.util.mergeCustomHeaders
 import me.rerere.ai.util.parseErrorDetail
@@ -255,7 +256,7 @@ class ResponseAPI(
             }
 
             val bodyStr = response.body.string()
-            Log.i(TAG, "generateText: $bodyStr")
+            logResponseContent(TAG) { "generateText: $bodyStr" }
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             parseResponseOutput(bodyJson)
         }
@@ -303,38 +304,7 @@ class ResponseAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $id/$type $data")
-                if (data.trim() == "[DONE]") {
-                    try {
-                        sendChunks(decoder.accept(SseEvent(id = id, event = type, data = data)).chunks)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "onEvent: failed to finish decoder for [DONE]", e)
-                    }
-                    completionReceived.set(true)
-                    close()
-                    return
-                }
-                // A business error is already a complete response from the provider (context
-                // length, moderation refusal, etc.) - classify it before handing the raw event
-                // to the decoder so it surfaces as a non-retryable ResponseStreamErrorException
-                // instead of a generic decode failure.
-                val json = runCatching {
-                    json.parseToJsonElement(data).jsonObject
-                }.getOrElse { error ->
-                    close(
-                        ResponseStreamFailureException(
-                            receivedMeaningfulOutput = receivedMeaningfulOutput.get(),
-                            message = "Response stream contained invalid JSON: ${error.message.orEmpty()}",
-                            cause = error,
-                        )
-                    )
-                    return
-                }
-                val eventType = json["type"]?.jsonPrimitive?.contentOrNull ?: type
-                if (eventType == "error" || eventType == "response.failed") {
-                    close(parseResponseStreamError(json, eventType))
-                    return
-                }
+                logResponseContent(TAG) { "onEvent: $id/$type $data" }
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     if (result.chunks.any { it !is StreamChunk.Usage && it !is StreamChunk.Finish }) {
@@ -369,14 +339,8 @@ class ResponseAPI(
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        Log.d(TAG, "onFailure: error body $bodyElement")
-                        val detail = bodyElement.parseErrorDetail()
-                        val code = (bodyElement as? JsonObject)?.responseErrorText("code")
-                        exception = if (code != null && !detail.message.orEmpty().contains(code, ignoreCase = true)) {
-                            IOException("$code: ${detail.message.orEmpty()}", detail)
-                        } else {
-                            detail
-                        }
+                        logResponseContent(TAG) { "onFailure: $bodyElement" }
+                        exception = bodyElement.parseErrorDetail()
                         Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
@@ -817,7 +781,6 @@ class ResponseAPI(
     }
 
     internal fun parseResponseOutput(jsonObject: JsonObject): TextGenerationResult {
-        println(jsonObject)
         val outputs = jsonObject["output"]?.jsonArray ?: error("output not found")
         val parts = arrayListOf<UIMessagePart>()
 

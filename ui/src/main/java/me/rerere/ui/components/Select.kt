@@ -81,7 +81,7 @@ fun <T> Select(
                 trailing()
                 Icon(
                     imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                    contentDescription = stringResource(R.string.accessibility_expand_options)
+                    contentDescription = null
                 )
             }
         }
@@ -147,7 +147,7 @@ fun <T> SelectTextField(
                 IconButton(onClick = { expanded = !expanded }) {
                     Icon(
                         imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                        contentDescription = stringResource(R.string.accessibility_expand_options)
+                        contentDescription = stringResource(R.string.select_toggle_options)
                     )
                 }
             }

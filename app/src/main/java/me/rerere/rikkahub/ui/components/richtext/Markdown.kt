@@ -80,6 +80,7 @@ import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import kotlin.time.Clock
+import me.rerere.rikkahub.R
 
 @Preview(showBackground = true)
 @Composable
@@ -393,7 +394,7 @@ private fun TableCard(table: MarkdownBlock.Table) {
 
                 Icon(
                     imageVector = HugeIcons.Copy01,
-                    contentDescription = stringResource(R.string.accessibility_copy_table),
+                    contentDescription = stringResource(R.string.copy),
                     tint = iconTint,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
@@ -408,7 +409,7 @@ private fun TableCard(table: MarkdownBlock.Table) {
 
                 Icon(
                     imageVector = HugeIcons.Download04,
-                    contentDescription = stringResource(R.string.accessibility_download_table),
+                    contentDescription = stringResource(R.string.download),
                     tint = iconTint,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))

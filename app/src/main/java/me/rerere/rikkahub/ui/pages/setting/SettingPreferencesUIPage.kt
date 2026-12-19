@@ -70,9 +70,7 @@ import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.datastore.AppearanceSetting
-import me.rerere.rikkahub.data.datastore.AvatarShapeOption
-import me.rerere.rikkahub.data.datastore.CORNER_SCALE_RANGE
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DesignLanguage
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -98,7 +96,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
-import me.rerere.rikkahub.ui.components.ui.GlassFilledTonalButton
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.design.DesignBackground
@@ -245,29 +242,96 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     // MATERIAL3 / MINIMAL 下这就是一条 colorScheme.background，和改动前逐像素一致
                     DesignBackground(Modifier.matchParentSize())
                 }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    // Помощник: мастер первого запуска можно открыть заново в любой момент
-                    item(key = "onboarding") { OnboardingEntry() }
-                    // 外观：密度/圆角/对比度/列表/头像/动画/震动/玻璃/字体
-                    // 每一项都有默认值且默认等于改动前的样子，所以这一组默认是「不需要动」的状态
-                    item {
-                        CardGroup(
-                            title = { Text(stringResource(R.string.setting_page_appearance_section)) },
-                        ) {
-                            formItem(
-                                headlineContent = { Text(stringResource(R.string.setting_appearance_density_title)) },
-                                supportingContent = { Text(stringResource(R.string.setting_appearance_density_desc)) },
-                            ) {
-                                ConnectedChoiceButtons(
-                                    options = UiDensity.entries,
-                                    selected = appearance.uiDensity,
-                                    onSelect = { density -> updateAppearance { it.copy(uiDensity = density) } },
-                                ) { option, selected ->
-                                    ConnectedChoiceLabel(text = option.labelUI(), selected = selected)
+            }
+
+            item {
+                CardGroup {
+                    switchItem(
+                        checked = displaySetting.showModelIcon,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showModelIcon = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_chat_list_model_icon_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chat_list_model_icon_title)) },
+                    )
+                    switchItem(
+                        checked = displaySetting.showModelName,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showModelName = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_model_name_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_model_name_title)) },
+                    )
+                    switchItem(
+                        checked = displaySetting.showDateTimeInMessage,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showDateTimeInMessage = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_datetime_in_message_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_datetime_in_message_title)) },
+                    )
+                    switchItem(
+                        checked = displaySetting.showTokenUsage,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showTokenUsage = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_title)) },
+                    )
+                }
+            }
+
+            item {
+                CardGroup {
+                    switchItem(
+                        checked = displaySetting.showThinkingContent,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showThinkingContent = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_thinking_content_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_thinking_content_title)) },
+                    )
+                    switchItem(
+                        checked = displaySetting.autoCloseThinking,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(autoCloseThinking = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },
+                    )
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chain_of_thought_style_title)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = ChainOfThoughtStyle.entries,
+                            selected = displaySetting.chainOfThoughtStyle,
+                            onSelect = { updateDisplaySetting(displaySetting.copy(chainOfThoughtStyle = it)) },
+                        ) { style, selected ->
+                            ConnectedChoiceLabel(
+                                text = when (style) {
+                                    ChainOfThoughtStyle.CARD -> stringResource(R.string.setting_display_page_chain_of_thought_style_card)
+                                    ChainOfThoughtStyle.TEXT -> stringResource(R.string.setting_display_page_chain_of_thought_style_text)
+                                },
+                                selected = selected,
+                            )
+                        }
+                    }
+                    switchItem(
+                        checked = displaySetting.enableLatexRendering,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableLatexRendering = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_latex_rendering_title)) },
+                    )
+                    switchItem(
+                        checked = displaySetting.enableQuoteHighlight,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableQuoteHighlight = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_enable_quote_highlight_title)) },
+                    )
+                }
+            }
+
+            item {
+                CardGroup {
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_chat_font_family_title)) },
+                    ) {
+                        ConnectedChoiceButtons(
+                            options = ChatFontFamily.entries,
+                            selected = displaySetting.chatFontFamily,
+                            onSelect = { family ->
+                                if (family == ChatFontFamily.CUSTOM && displaySetting.chatCustomFontPath.isBlank()) {
+                                    fontPickerLauncher.launch(CustomFontMimeTypesUI)
+                                } else {
+                                    updateDisplaySetting(displaySetting.copy(chatFontFamily = family))
                                 }
                             }
                             formItem(

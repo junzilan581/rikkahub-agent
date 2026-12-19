@@ -91,8 +91,37 @@ fun CompressContextDialog(
                         ContainedLoadingIndicator(
                             modifier = Modifier.size(32.dp)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.chat_page_compressing))
+                        FilledTonalIconButton(
+                            onClick = { keepRecentText = (keepRecentMessages - 1).toString() },
+                            enabled = keepRecentMessages > 0,
+                        ) {
+                            Icon(HugeIcons.Remove01, contentDescription = stringResource(R.string.compress_context_decrease))
+                        }
+                        BasicTextField(
+                            value = keepRecentText,
+                            onValueChange = { input ->
+                                val digits = input.filter { it.isDigit() }.take(4)
+                                keepRecentText = digits.trimStart('0').ifEmpty { digits.take(1) }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = MaterialTheme.typography.titleMediumEmphasized.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .width(56.dp)
+                                .background(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .padding(vertical = 8.dp),
+                        )
+                        FilledTonalIconButton(onClick = { keepRecentText = (keepRecentMessages + 1).toString() }) {
+                            Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.compress_context_increase))
+                        }
                     }
                 } else {
                     Text(stringResource(R.string.chat_page_compress_context_desc))
