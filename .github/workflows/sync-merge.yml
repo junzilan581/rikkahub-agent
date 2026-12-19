@@ -65,7 +65,7 @@ jobs:
                   git add -- "$f"
                 done < conflicts.txt
                 # any unmerged leftovers (delete/modify etc.)
-                git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' | cut -c4- | while IFS= read -r f; do
+                { git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU)' || true; } | cut -c4- | while IFS= read -r f; do
                   if [ "$SIDE" = "ours" ]; then
                     git checkout --ours -- "$f" 2>/dev/null || git rm -f -- "$f" >/dev/null 2>&1 || true
                   else
