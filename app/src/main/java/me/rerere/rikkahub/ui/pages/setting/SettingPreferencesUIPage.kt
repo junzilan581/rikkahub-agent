@@ -73,6 +73,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.AppearanceSetting
 import me.rerere.rikkahub.data.datastore.AvatarShapeOption
 import me.rerere.rikkahub.data.datastore.CORNER_SCALE_RANGE
+import me.rerere.rikkahub.data.datastore.ChainOfThoughtStyle
 import me.rerere.rikkahub.data.datastore.ChatFontFamily
 import me.rerere.rikkahub.data.datastore.DesignLanguage
 import me.rerere.rikkahub.data.datastore.DisplaySetting
@@ -662,6 +663,23 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                                 supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
                                 headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },
                             )
+                            formItem(
+                                headlineContent = { Text(stringResource(R.string.setting_display_page_chain_of_thought_style_title)) },
+                            ) {
+                                ConnectedChoiceButtons(
+                                    options = ChainOfThoughtStyle.entries,
+                                    selected = displaySetting.chainOfThoughtStyle,
+                                    onSelect = { updateDisplaySetting(displaySetting.copy(chainOfThoughtStyle = it)) },
+                                ) { style, selected ->
+                                    ConnectedChoiceLabel(
+                                        text = when (style) {
+                                            ChainOfThoughtStyle.CARD -> stringResource(R.string.setting_display_page_chain_of_thought_style_card)
+                                            ChainOfThoughtStyle.TEXT -> stringResource(R.string.setting_display_page_chain_of_thought_style_text)
+                                        },
+                                        selected = selected,
+                                    )
+                                }
+                            }
                             switchItem(
                                 checked = displaySetting.enableLatexRendering,
                                 onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableLatexRendering = it)) },
