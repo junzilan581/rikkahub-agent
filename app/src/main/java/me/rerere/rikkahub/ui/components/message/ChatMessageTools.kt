@@ -215,7 +215,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
     // 执行出错（含被拒绝）时输出是带 error 字段的 JSON，见 AgentLoop 的 errorOutput
-    val failed = isDenied || outputJson?.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
+    val failed = isDenied || parseToolOutputContent(tool)?.jsonObjectOrNull?.get("error").let { it != null && it !is JsonNull }
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     // Text parts nested in tool.output (e.g. run_js's webview payload) that carry
     // rikkahub.webview metadata never reach the top-level Text rendering branch in
