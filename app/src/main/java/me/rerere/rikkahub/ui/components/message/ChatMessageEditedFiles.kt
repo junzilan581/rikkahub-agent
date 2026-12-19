@@ -15,9 +15,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import me.rerere.rikkahub.ui.components.glass.GlassTarget
 import me.rerere.rikkahub.ui.components.glass.rememberPanelPolicy
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
@@ -129,7 +129,7 @@ internal fun EditedFilesList(
         val policy = rememberPanelPolicy()
         // 卡片的默认底色 = 原来的 containerColor，只在玻璃关着时用得到
         val cardColor = CardDefaults.cardColors().containerColor
-        GlassModalBottomSheet(
+        ModalBottomSheet(
             onDismissRequest = { selectedPath = null },
             sheetState = rememberBottomSheetState(
                 initialValue = SheetValue.Hidden,
