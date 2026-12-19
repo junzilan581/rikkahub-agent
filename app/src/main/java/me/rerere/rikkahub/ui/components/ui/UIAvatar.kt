@@ -186,7 +186,7 @@ fun UIAvatar(
             ) {
                 Icon(
                     imageVector = HugeIcons.Edit03,
-                    contentDescription = stringResource(R.string.accessibility_edit_avatar),
+                    contentDescription = stringResource(R.string.edit),
                     modifier = Modifier.fillMaxSize(0.6f),
                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                 )
