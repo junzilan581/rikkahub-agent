@@ -29,7 +29,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import me.rerere.rikkahub.ui.components.ui.GlassModalBottomSheet
+import androidx.compose.material3.Button
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
@@ -67,7 +68,7 @@ fun LanguageSelectionDialog(
     val policy = rememberPanelPolicy()
     // 卡片的默认底色 = 原来的 containerColor，只在玻璃关着时用得到
     val cardColor = CardDefaults.cardColors().containerColor
-    GlassModalBottomSheet(
+    ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
     ) {
