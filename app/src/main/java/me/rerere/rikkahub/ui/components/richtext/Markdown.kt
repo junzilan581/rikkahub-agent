@@ -80,7 +80,6 @@ import me.rerere.rikkahub.ui.theme.scaledCornerShape
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import kotlin.time.Clock
-import me.rerere.rikkahub.R
 
 @Preview(showBackground = true)
 @Composable
