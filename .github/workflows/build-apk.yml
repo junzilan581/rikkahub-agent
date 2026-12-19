@@ -66,12 +66,19 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
+          # 固定签名优先：secret > 仓库内 signing/agent.jks > 临时生成。
+          # 临时签名每次都不一样：装过上一版的手机会无法覆盖升级，
+          # 也会让 com.termux.permission.RUN_COMMAND 这类已授予的自定义权限失效。
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > app/agent.jks
             printf 'storeFile=agent.jks\nstorePassword=%s\nkeyAlias=rikkahub\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > local.properties
+          elif [ -f signing/agent.jks ]; then
+            echo "Using the checked-in stable keystore (signing/agent.jks)"
+            cp signing/agent.jks app/agent.jks
+            printf 'storeFile=agent.jks\nstorePassword=rikkahubagent\nkeyAlias=rikkahub\nkeyPassword=rikkahubagent\n' > local.properties
           else
-            echo "::warning::KEYSTORE_BASE64 secret not set, generating ephemeral keystore for signing"
+            echo "::warning::no keystore available, generating an ephemeral one (releases will NOT upgrade in place)"
             keytool -genkeypair -v -keystore app/agent.jks -alias rikkahub \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass android -keypass android -dname "CN=RikkaHub Agent"
@@ -96,10 +103,14 @@ jobs:
 
       - name: Room identity hash
         run: |
-          # Room пересчитывает identityHash при сборке; вписываем его в
-          # ImportedDatabaseReconciler.EXPECTED_IDENTITY_HASH.
-          grep -o '"identityHash": "[a-f0-9]*"' \
-            app/schemas/me.rerere.rikkahub.data.db.AppDatabase/34.json || true
+          # 打印 Room 实际导出的 schema 与 identityHash，和
+          # ImportedDatabaseReconciler.EXPECTED_VERSION / EXPECTED_IDENTITY_HASH 对照。
+          SCHEMA_DIR=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
+          echo "== schemas present =="
+          ls -1 "$SCHEMA_DIR" | sed 's/\.json$//' | sort -n | tail -5
+          LATEST=$(ls -1 "$SCHEMA_DIR" | sed 's/\.json$//' | sort -n | tail -1)
+          echo "== latest schema: $LATEST =="
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1]))['database']; print('version=%s identityHash=%s entities=%d' % (d['version'], d['identityHash'], len(d['entities'])))" "$SCHEMA_DIR/$LATEST.json"
 
       - name: Resolve version
         # На теге берём номер прямо из него: agent-v3.3.4-agent.6 -> 3.3.4-agent.6,
