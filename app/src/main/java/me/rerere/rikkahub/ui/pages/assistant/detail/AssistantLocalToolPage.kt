@@ -400,32 +400,6 @@ private fun AssistantLocalToolContent(
                 title = R.string.assistant_page_local_tools_chart_display_title,
                 description = R.string.assistant_page_local_tools_chart_display_desc,
             )
-            // 只有 github 渠道的 Android 11 及以上才有
-            if (PhoneUseManager.isSupported) {
-                toolItem(
-                    option = LocalToolOption.PhoneUse,
-                    icon = HugeIcons.Tap01,
-                    title = { Text(stringResource(R.string.assistant_page_local_tools_phone_use_title)) },
-                    description = {
-                        Column {
-                            Text(stringResource(R.string.assistant_page_local_tools_phone_use_desc))
-                            // 开了工具但服务没开时模型调用会直接报错，在这里说明原因
-                            if (LocalToolOption.PhoneUse in assistant.localTools && !phoneUseServiceOn) {
-                                Text(
-                                    text = stringResource(
-                                        if (phoneUseServiceStopped) {
-                                            R.string.assistant_page_local_tools_phone_use_service_stopped
-                                        } else {
-                                            R.string.assistant_page_local_tools_phone_use_service_off
-                                        }
-                                    ),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    },
-                )
-            }
         }
 
         // Device info section
@@ -1273,6 +1247,39 @@ private fun AssistantLocalToolContent(
                     )
                 }
             )
+            // Phone Use 和上面的屏幕自动化共用同一个无障碍服务，放在同一组里，
+            // 用户不会在系统设置里看到两个 RikkaHub 条目
+            if (PhoneUseManager.isSupported) {
+                item(
+                    headlineContent = {
+                        Text(stringResource(R.string.assistant_page_local_tools_phone_use_title))
+                    },
+                    supportingContent = {
+                        Column {
+                            Text(stringResource(R.string.assistant_page_local_tools_phone_use_desc))
+                            if (LocalToolOption.PhoneUse in assistant.localTools && !phoneUseServiceOn) {
+                                Text(
+                                    text = stringResource(
+                                        if (phoneUseServiceStopped) {
+                                            R.string.assistant_page_local_tools_phone_use_service_stopped
+                                        } else {
+                                            R.string.assistant_page_local_tools_phone_use_service_off
+                                        }
+                                    ),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    },
+                    trailingContent = {
+                        PermissionedSwitch(
+                            checked = assistant.localTools.contains(LocalToolOption.PhoneUse),
+                            onCheckedChange = { toggleLocalTool(LocalToolOption.PhoneUse, it) },
+                            requiresAccessibilityService = true,
+                        )
+                    }
+                )
+            }
             item(
                 headlineContent = {
                     Text(stringResource(R.string.assistant_page_local_tools_app_launcher_title))
