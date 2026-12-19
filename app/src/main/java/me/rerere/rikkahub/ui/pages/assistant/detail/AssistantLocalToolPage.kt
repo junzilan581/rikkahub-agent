@@ -110,7 +110,8 @@ fun AssistantLocalToolPage(id: String) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         AssistantLocalToolContent(
-            modifier = Modifier.padding(innerPadding),
+            modifier = Modifier,
+            innerPadding = innerPadding,
             assistant = assistant,
             onUpdate = { vm.update(it) },
             // Transform-based path used by the per-tool toggles. Each tap runs inside
@@ -126,6 +127,7 @@ fun AssistantLocalToolPage(id: String) {
 @Composable
 private fun AssistantLocalToolContent(
     modifier: Modifier = Modifier,
+    innerPadding: PaddingValues = PaddingValues(0.dp),
     assistant: Assistant,
     onUpdate: (Assistant) -> Unit,
     onUpdateAssistant: ((Assistant) -> Assistant) -> Unit,
