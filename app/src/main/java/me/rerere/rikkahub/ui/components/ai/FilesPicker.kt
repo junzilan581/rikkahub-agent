@@ -116,7 +116,7 @@ internal fun FilesPicker(
     chatModel: Model?,
     state: ChatInputState,
     mcpManager: McpManager,
-    onCompressContext: (additionalPrompt: String, targetTokens: Int, keepRecentMessages: Int) -> Deferred<Result<Unit>>,
+    onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
@@ -393,17 +393,11 @@ internal fun FilesPicker(
     // Compress Context Dialog
     if (showCompressDialog) {
         CompressContextDialog(
-            // 目标 token 的默认值跟随便设置里当前模型的压缩配置走
-            defaultTargetTokens = settings.getContextCompactionTargetTokens(
-                settings.getCompactionContextLength(chatModel),
-            ),
             onDismiss = {
                 onShowCompressDialogChange(false)
                 onDismiss()
             },
-            onConfirm = { additionalPrompt, targetTokens, keepRecentMessages ->
-                onCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
-            },
+            onConfirm = onCompressContext,
         )
     }
 }
