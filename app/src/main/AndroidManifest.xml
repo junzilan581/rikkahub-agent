@@ -131,6 +131,10 @@
     <!-- Android 11+ package visibility: required so ShizukuManager.isInstalled can see the
          Shizuku app (moe.shizuku.privileged.api) without QUERY_ALL_PACKAGES. -->
     <package android:name="moe.shizuku.privileged.api" />
+    <!-- Android 11+ 包可见性：查不到 com.termux 时，系统连 RUN_COMMAND 的权限对话框
+         都不会弹（PackageManager 认为目标应用不存在），Termux 授权就会「点了没反应」。 -->
+    <package android:name="com.termux" />
+
     <!-- Resolve the home launcher so screen-time can exclude it. -->
     <intent>
       <action android:name="android.intent.action.MAIN" />
