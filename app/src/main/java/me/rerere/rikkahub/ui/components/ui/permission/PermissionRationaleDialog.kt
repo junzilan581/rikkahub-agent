@@ -16,6 +16,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,9 +31,6 @@ import androidx.compose.ui.window.Dialog
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AlertCircle
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.ui.theme.scaledCornerShape
-import me.rerere.rikkahub.ui.components.ui.GlassButton
-import me.rerere.rikkahub.ui.components.ui.GlassOutlinedButton
 
 /**
  * 权限请求说明对话框
@@ -52,7 +51,7 @@ internal fun PermissionRationaleDialog(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = scaledCornerShape(16.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
             )
@@ -122,14 +121,14 @@ internal fun PermissionRationaleDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // 对话框里的按钮属于 BUTTON：SURFACES 及以上才上玻璃
-                        GlassOutlinedButton(
+                        OutlinedButton(
                             onClick = onCancel,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(stringResource(R.string.cancel))
                         }
 
-                        GlassButton(
+                        Button(
                             onClick = onProceed, // 这里会跳转到设置
                             modifier = Modifier.weight(1f)
                         ) {
@@ -143,14 +142,14 @@ internal fun PermissionRationaleDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         // 对话框里的按钮属于 BUTTON：SURFACES 及以上才上玻璃
-                        GlassOutlinedButton(
+                        OutlinedButton(
                             onClick = onCancel,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(stringResource(R.string.cancel))
                         }
 
-                        GlassButton(
+                        Button(
                             onClick = onProceed,
                             modifier = Modifier.weight(1f)
                         ) {
@@ -177,7 +176,7 @@ private fun PermissionItem(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
         ),
-        shape = scaledCornerShape(8.dp)
+        shape = RoundedCornerShape(8.dp)
     ) {
         Column(
             modifier = Modifier
