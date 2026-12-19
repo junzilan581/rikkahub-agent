@@ -770,10 +770,19 @@ private fun rememberQuickAddProviders(): List<QuickAddProvider> {
     }
 }
 
-    IconButton(
-        onClick = { showSheet = true }
-    ) {
-        Icon(HugeIcons.Add01, stringResource(R.string.add))
+// Шит с готовыми провайдерами и диалог конфигурации держим отдельно от кнопки в тулбаре: тот же
+// поток открывается из пустого состояния на странице, иначе пришлось бы держать две копии.
+@Composable
+private fun AddProviderFlow(
+    visible: Boolean,
+    presets: List<QuickAddProvider>,
+    startWith: ProviderSetting?,
+    onStartWithHandled: () -> Unit,
+    onDismissRequest: () -> Unit,
+    onAdd: (ProviderSetting) -> Unit,
+) {
+    val dialogState = useEditState<ProviderSetting> {
+        onAdd(it.trimmedForSave())
     }
     // Курсор сразу в поле ключа: после выбора готового провайдера это единственное, что осталось
     var focusKey by remember { mutableStateOf(false) }
