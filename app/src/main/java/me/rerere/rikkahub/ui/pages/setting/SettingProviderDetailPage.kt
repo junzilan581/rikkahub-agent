@@ -676,7 +676,8 @@ private fun ModelSettingsForm(
                             )
 
                             ModelContextLengthSelector(
-                                contextLength = model.contextLength,
+                                // 未设置时按 0 显示，用户填了就写回具体值
+                                contextLength = model.contextLength ?: 0,
                                 onUpdateContextLength = {
                                     onModelChange(model.copy(contextLength = it))
                                 }
