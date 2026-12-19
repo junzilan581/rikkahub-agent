@@ -154,7 +154,7 @@ fun ImageGenPage(
                     IconButton(onClick = vm::startNewSession) {
                         Icon(
                             imageVector = HugeIcons.Add01,
-                            contentDescription = stringResource(R.string.accessibility_new_session)
+                            contentDescription = stringResource(R.string.media_creation_page_new_session)
                         )
                     }
                 }
@@ -437,7 +437,7 @@ private fun InputBar(
             ) {
                 Icon(
                     imageVector = HugeIcons.Add01,
-                    contentDescription = stringResource(R.string.accessibility_add_reference_image)
+                    contentDescription = stringResource(R.string.media_creation_page_add_reference_image)
                 )
             }
 
@@ -748,7 +748,7 @@ private fun ImageGalleryScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = HugeIcons.Copy01,
-                                                    contentDescription = stringResource(R.string.accessibility_copy_prompt),
+                                                    contentDescription = stringResource(R.string.media_creation_page_copy_prompt),
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                             }
