@@ -72,7 +72,7 @@ object ImportedDatabaseReconciler {
      * every one of those replays. Upstream 2.4.x carries all three; a genuine fork file below
      * v27 carries only a prefix, so it still migrates normally.
      */
-    private val MODERN_COLUMN_SENTINELS = listOf("custom_system_prompt", "workspace_cwd", "folder_id", "preview")
+    private val MODERN_COLUMN_SENTINELS = listOf("custom_system_prompt", "workspace_cwd", "folder_id")
 
     private const val CONTEXT_COMPACTION_DDL =
         "CREATE TABLE IF NOT EXISTS `conversation_compaction` (`conversation_id` TEXT NOT NULL, `summary` TEXT NOT NULL, `tail_start_node_id` TEXT, `source_end_node_id` TEXT NOT NULL, `summary_model_id` TEXT NOT NULL, `is_auto` INTEGER NOT NULL, `source_token_estimate` INTEGER NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`conversation_id`), FOREIGN KEY(`conversation_id`) REFERENCES `ConversationEntity`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
@@ -188,12 +188,6 @@ object ImportedDatabaseReconciler {
                             !hasColumn(db, "workspaces", "shell_compatibility_mode")
                         ) {
                             db.execSQL(SHELL_COMPATIBILITY_MODE_DDL)
-                        }
-                        // v35: ConversationEntity.preview (会话最后一条消息摘要). Migration_34_35
-                        // 负责填充，但"已经是最新"这条路径不跑迁移，所以这里补列（内容留空，
-                        // 下次保存会话时自动重算）。
-                        if (!hasColumn(db, "ConversationEntity", "preview")) {
-                            db.execSQL("ALTER TABLE `ConversationEntity` ADD COLUMN `preview` TEXT NOT NULL DEFAULT ''")
                         }
                         // upstream 32 -> 33: SSH-воркспейсы (тип бэкенда и его конфиг)
                         // upstream 33 -> 34: смонтированные хранилища воркспейса
