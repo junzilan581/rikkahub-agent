@@ -82,7 +82,8 @@ fun isFloatingChatWindowOn(context: Context, settings: Settings): Boolean =
     settings.displaySetting.enableFloatingChatWindow && android.provider.Settings.canDrawOverlays(context)
 
 // 服务类只在 github 渠道里，这里按名字找
-private const val PHONE_USE_SERVICE_CLASS = "me.rerere.rikkahub.phoneuse.PhoneUseAccessibilityService"
+// Phone Use 合并进 fork 的无障碍服务，系统设置里只有一项
+private const val PHONE_USE_SERVICE_CLASS = "me.rerere.rikkahub.service.RikkaAccessibilityService"
 
 /**
  * 系统无障碍设置里是否勾选了 Phone Use。勾选了不代表服务在运行：
