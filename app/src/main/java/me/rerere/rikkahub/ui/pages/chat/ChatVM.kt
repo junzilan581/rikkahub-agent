@@ -365,22 +365,21 @@ class ChatVM(
         }
     }
 
-    /**
-     * 手动压缩上下文。走 [ChatService.compressConversationAsync]：任务挂在 AppScope 上，
-     * 多轮压缩请求不会因为离开聊天页被取消；返回 Deferred 让调用方等待结果并刷新界面。
-     */
-    fun handleCompressContext(
-        additionalPrompt: String,
-        targetTokens: Int,
-        keepRecentMessages: Int,
-    ): Deferred<Result<Unit>> {
-        return chatService.compressConversationAsync(
-            conversationId = _conversationId,
-            conversation = conversation.value,
-            additionalPrompt = additionalPrompt,
-            targetTokens = targetTokens,
-            keepRecentMessages = keepRecentMessages,
-        )
+    /** 手动压缩上下文：任务挂在会话槽里后台跑，弹窗直接关掉，失败进错误卡片。 */
+    fun handleCompressContext(additionalPrompt: String, keepRecentMessages: Int) {
+        viewModelScope.launch {
+            chatService.compressConversation(
+                conversationId = _conversationId,
+                additionalPrompt = additionalPrompt,
+                keepRecentMessages = keepRecentMessages,
+            ).onFailure {
+                chatService.addError(
+                    it,
+                    _conversationId,
+                    title = context.getString(R.string.error_title_compress_conversation),
+                )
+            }
+        }
     }
 
     suspend fun forkMessage(message: UIMessage): Conversation {
