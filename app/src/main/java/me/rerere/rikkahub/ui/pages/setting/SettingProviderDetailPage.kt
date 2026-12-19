@@ -1177,7 +1177,7 @@ private fun ModelPicker(
                         onClick = onRefresh,
                         enabled = !remoteModels.loading,
                     ) {
-                        Icon(HugeIcons.Refresh01, contentDescription = "Refresh")
+                        Icon(HugeIcons.Refresh01, contentDescription = stringResource(R.string.refresh))
                     }
 
                     val unselectedCount = filteredModels.count { model ->
