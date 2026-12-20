@@ -84,6 +84,16 @@ import androidx.compose.material3.Switch
 
 private const val TAG = "AssistantLocalToolPage"
 
+/** 本应用实际声明的 Termux RUN_COMMAND 权限名（共存包会被改写前缀）。 */
+internal fun android.content.Context.requestedTermuxRunCommandPermission(): String? =
+    runCatching {
+        packageManager
+            .getPackageInfo(packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
+            .requestedPermissions
+            ?.firstOrNull { it.endsWith("com.termux.permission.RUN_COMMAND") }
+    }.getOrNull()
+
+
 @Composable
 fun AssistantLocalToolPage(id: String) {
     val vm: AssistantDetailVM = koinViewModel(
@@ -1322,8 +1332,12 @@ private fun AssistantLocalToolContent(
                         // Termux's RUN_COMMAND service is gated behind a dangerous-level
                         // custom permission. Requesting it through the standard runtime flow
                         // pops the system dialog so termux_run_command works without an adb
-                        // grant. If Termux is not installed the request silently no-ops.
-                        requiredRuntimePerms = listOf("com.termux.permission.RUN_COMMAND"),
+                        // grant. 共存包会被 AGP 把权限名改写成
+                        // <applicationId>_com.termux.permission.RUN_COMMAND，写死会导致点不动。
+                        requiredRuntimePerms = listOf(
+                            ctx.requestedTermuxRunCommandPermission()
+                                ?: "com.termux.permission.RUN_COMMAND"
+                        ),
                     )
                 }
             )
