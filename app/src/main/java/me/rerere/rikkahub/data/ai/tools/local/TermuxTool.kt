@@ -93,14 +93,35 @@ internal object TermuxIntegration {
         lastVerifiedOkAtMs = ms
     }
 
+    /**
+     * 本应用实际声明/请求的 RUN_COMMAND 权限名。
+     *
+     * 正常构建是 `com.termux.permission.RUN_COMMAND`；共存包（改过 applicationId 的重打包）
+     * 会被 AGP 改写成 `<applicationId>_com.termux.permission.RUN_COMMAND`。写死字符串会让
+     * 共存版永远显示「未授权」并且点了没反应，所以这里从自己声明的权限里找。
+     */
+    private fun runCommandPermission(ctx: Context): String? {
+        val canonical = "com.termux.permission.RUN_COMMAND"
+        val declared = runCatching {
+            ctx.packageManager
+                .getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_PERMISSIONS)
+                .requestedPermissions
+                ?.toList()
+                .orEmpty()
+        }.getOrDefault(emptyList())
+        return declared.firstOrNull { it == canonical }
+            ?: declared.firstOrNull { it.endsWith("com.termux.permission.RUN_COMMAND") }
+    }
+
     fun state(ctx: Context): State {
         val pm = ctx.packageManager
         val installed = try {
             pm.getPackageInfo(TERMUX_PACKAGE, 0); true
         } catch (_: Throwable) { false }
         if (!installed) return State.NOT_INSTALLED
+        val perm = runCommandPermission(ctx) ?: return State.NO_PERMISSION
         val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-            ctx, "com.termux.permission.RUN_COMMAND"
+            ctx, perm
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         if (!granted) return State.NO_PERMISSION
         return State.READY
