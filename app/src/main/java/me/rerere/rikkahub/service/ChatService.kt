@@ -142,6 +142,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.withAssistantUpdate
+import me.rerere.rikkahub.data.model.withoutConversationFields
+import me.rerere.rikkahub.data.model.getStoredAssistantOf
 
 private const val TAG = "ChatService"
 private const val COMPACTION_REQUEST_TIMEOUT_MS = 3 * 60_000L
@@ -3346,6 +3348,17 @@ class ChatService(
         val conversation = getConversation(conversationId) ?: return
         val settings = settingsStore.settingsFlow.first()
         val updated = update(settings.getAssistantOf(conversation))
+        // 会话还没有固定配置（新会话、或从未发过消息）时，聊天页的改动要写回助手设置，
+        // 否则换模型/换推理等级看起来完全没反应：withAssistantUpdate 在这种情况下原样返回。
+        if (conversation.config == null) {
+            settingsStore.update { latest ->
+                val stored = latest.getStoredAssistantOf(conversation)
+                val next = updated.withoutConversationFields(conversation, stored)
+                latest.copy(
+                    assistants = latest.assistants.map { if (it.id == next.id) next else it }
+                )
+            }
+        }
         saveConversation(conversationId, conversation.withAssistantUpdate(updated, settings))
     }
 
