@@ -1217,6 +1217,14 @@ private fun AssistantLocalToolContent(
                         checked = assistant.localTools.contains(LocalToolOption.Shizuku),
                         onCheckedChange = { enabled ->
                             toggleLocalTool(LocalToolOption.Shizuku, enabled)
+                            if (enabled && !ShizukuManager.isBinderAlive()) {
+                                // Shizuku 服务没启动时 requestPermission() 会静默返回，
+                                // 用户看到的就是「点了没反应」。这里明确告诉他去启动服务。
+                                toaster.show(
+                                    message = stringResource(R.string.assistant_page_local_tools_shizuku_service_off),
+                                    type = ToastType.Warning,
+                                )
+                            }
                             if (enabled && ShizukuManager.isBinderAlive()) {
                                 val selfPermission = runCatching { Shizuku.checkSelfPermission() }
                                     .getOrElse { "error: ${it.message}" }
