@@ -151,9 +151,25 @@ object ShizukuManager {
      * Called from an explicit tap on the Settings -> Shizuku screen, and from the assistant's
      * Shizuku local-tool toggle when it's switched on, never at app start or on first chat.
      */
-    fun requestPermission() {
-        if (!isBinderAlive()) return
-        runCatching { Shizuku.requestPermission(PERMISSION_REQUEST_CODE) }
+    /**
+     * 触发 Shizuku 的授权对话框。
+     *
+     * 返回 false 表示 binder 没活（Shizuku 服务没启动 / 被系统杀掉），此时什么都没发生；
+     * 调用方必须给用户反馈，否则就是「点了没反应」。返回 true 只代表请求已发出，
+     * 结果通过 [addRequestPermissionResultListener] 异步回来。
+     */
+    fun requestPermission(): Boolean {
+        if (!isBinderAlive()) {
+            Log.w(TAG, "requestPermission: binder is not alive, Shizuku service is not running")
+            return false
+        }
+        return runCatching {
+            Shizuku.requestPermission(PERMISSION_REQUEST_CODE)
+            true
+        }.getOrElse {
+            Log.w(TAG, "requestPermission: request failed", it)
+            false
+        }
     }
 
     // --- listeners: settings page wires these into a DisposableEffect --------------------
