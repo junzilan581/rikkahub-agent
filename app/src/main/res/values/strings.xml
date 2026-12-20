@@ -3414,4 +3414,5 @@
   <string name="setting_page_im_mode_desc">Show all chats on the home screen instead of separating them by assistant</string>
   <string name="setting_provider_page_remove_provider_override">Remove provider override</string>
   <string name="webview_page_forward">Forward</string>
+  <string name="assistant_page_local_tools_shizuku_service_off">Shizuku service is not running. Open Shizuku and start the service (wireless debugging / root), then toggle again.</string>
 </resources>
